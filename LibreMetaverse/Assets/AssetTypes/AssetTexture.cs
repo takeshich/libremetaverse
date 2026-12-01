@@ -117,7 +117,7 @@ namespace LibreMetaverse.Assets
 
             try
             {
-                Image = J2kImage.DecodeToImage<ManagedImage>(AssetData);
+                Image = NativeJ2kDecoder.Decode(AssetData);
             }
             catch (Exception ex)
             {
