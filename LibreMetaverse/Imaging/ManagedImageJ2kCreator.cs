@@ -40,9 +40,8 @@ namespace LibreMetaverse.Imaging
     {
         /// <summary>
         /// Builds a <see cref="ManagedImage"/> directly from the interleaved, already byte-scaled
-        /// sample buffer produced by CoreJ2K's decode fast path. Component order/count matches the
-        /// convention used elsewhere in this codebase (see <see cref="ManagedImage(InterleavedImage)"/>):
-        /// 1=Gray, 2=Gray+Alpha, 3=Color, 4=Color+Alpha, 5=Color+Bump+Alpha.
+        /// sample buffer produced by JPEG 2000 decoding. Component order/count is:
+        /// 1=Gray, 2=Gray+Alpha, 3=Color, 4=Color+Alpha, 5=Color+Alpha+Bump.
         /// </summary>
         public override IImage Create(int width, int height, int numComponents, byte[] bytes)
         {
@@ -115,8 +114,10 @@ namespace LibreMetaverse.Imaging
                         image.Red[i] = bytes[o];
                         image.Green[i] = bytes[o + 1];
                         image.Blue[i] = bytes[o + 2];
-                        image.Bump[i] = bytes[o + 3];
-                        image.Alpha[i] = bytes[o + 4];
+                        // Match the legacy JPEG 2000 component order and the former
+                        // KhorsViewer correction: component 4 is Alpha, 5 is Bump.
+                        image.Alpha[i] = bytes[o + 3];
+                        image.Bump[i] = bytes[o + 4];
                     }
                     break;
             }

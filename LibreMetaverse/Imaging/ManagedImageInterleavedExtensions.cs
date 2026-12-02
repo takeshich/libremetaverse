@@ -92,8 +92,9 @@ namespace LibreMetaverse.Imaging
                     image.ToComponentBytes(0, result.Red);
                     image.ToComponentBytes(1, result.Green);
                     image.ToComponentBytes(2, result.Blue);
-                    image.ToComponentBytes(3, result.Bump);
-                    image.ToComponentBytes(4, result.Alpha);
+                    // Match ManagedImageCreator's five-component JPEG 2000 order.
+                    image.ToComponentBytes(3, result.Alpha);
+                    image.ToComponentBytes(4, result.Bump);
                     break;
             }
 
