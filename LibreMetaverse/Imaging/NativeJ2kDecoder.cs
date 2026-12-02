@@ -22,6 +22,8 @@ namespace LibreMetaverse.Imaging
                     out int width, out int height, out int components) != 1 || buffer == IntPtr.Zero)
                     return null;
                 long pixels = (long)width * height;
+                // Match the defaults of AssetTexture.MaxDimension and MaxComponents,
+                // not the limits of the JPEG 2000 format itself.
                 if (width < 1 || width > 2048 || height < 1 || height > 2048 ||
                     components < 1 || components > 5 || length.ToUInt64() != (ulong)pixels * (ulong)components)
                     return null;
