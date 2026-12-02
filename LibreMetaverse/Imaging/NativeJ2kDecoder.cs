@@ -29,7 +29,14 @@ namespace LibreMetaverse.Imaging
                     return null;
                 byte[] bytes = new byte[checked((int)(pixels * components))];
                 Marshal.Copy(buffer, bytes, 0, bytes.Length);
-                return new ManagedImageCreator().Create(width, height, components, bytes).As<ManagedImage>();
+                var image = new ManagedImageCreator().Create(width, height, components, bytes).As<ManagedImage>();
+                if (components == 5)
+                {
+                    // The legacy JPEG 2000 decoder uses component 4 for Alpha and 5 for Bump.
+                    // This preserves the result of KhorsViewer's former post-decode swap.
+                    (image.Alpha, image.Bump) = (image.Bump, image.Alpha);
+                }
+                return image;
             }
             finally
             {
