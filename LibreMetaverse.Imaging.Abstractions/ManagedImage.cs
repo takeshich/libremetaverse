@@ -377,6 +377,27 @@ namespace LibreMetaverse.Imaging
             return raw;
         }
 
+        /// <summary>Exports color pixels in RGBA order with premultiplied alpha and the original row order.</summary>
+        /// <remarks>The output matches Android Bitmap upload semantics without changing this image or ExportRaw().</remarks>
+        public byte[] ExportPremultipliedRgba8()
+        {
+            if ((Channels & ImageChannels.Color) == 0)
+                throw new InvalidOperationException("Color channels are required.");
+            int count = checked(Width * Height);
+            byte[] pixels = new byte[checked(count * 4)];
+            bool hasAlpha = (Channels & ImageChannels.Alpha) != 0;
+            for (int i = 0; i < count; i++)
+            {
+                int a = hasAlpha ? Alpha[i] : 255;
+                int o = i * 4;
+                pixels[o] = (byte)((Red[i] * a + 127) / 255);
+                pixels[o + 1] = (byte)((Green[i] * a + 127) / 255);
+                pixels[o + 2] = (byte)((Blue[i] * a + 127) / 255);
+                pixels[o + 3] = (byte)a;
+            }
+            return pixels;
+        }
+
         private static void FillArray(byte[]? array, byte value)
         {
             if (array != null)

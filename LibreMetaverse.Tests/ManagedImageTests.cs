@@ -12,6 +12,19 @@ namespace LibreMetaverse.Tests
     public class ManagedImageTests
     {
         [Test]
+        public void ExportPremultipliedRgba8_PreservesRowsAndSource()
+        {
+            var image = new ManagedImage(2, 2, ManagedImage.ImageChannels.Color | ManagedImage.ImageChannels.Alpha);
+            image.Red = new byte[] { 255, 127, 10, 200 };
+            image.Green = new byte[] { 100, 20, 50, 1 };
+            image.Blue = new byte[] { 10, 255, 100, 99 };
+            image.Alpha = new byte[] { 255, 128, 0, 1 };
+            var original = image.ExportRaw();
+            Assert.That(image.ExportPremultipliedRgba8(), Is.EqualTo(new byte[] {255,100,10,255,64,10,128,128,0,0,0,0,1,0,0,1}));
+            Assert.That(image.ExportRaw(), Is.EqualTo(original));
+        }
+
+        [Test]
         public void ExportRaw_RGBA_OrderAndFlip()
         {
             var img = new ManagedImage(2, 2, ManagedImage.ImageChannels.Color | ManagedImage.ImageChannels.Alpha);
