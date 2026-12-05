@@ -188,7 +188,7 @@ namespace LibreMetaverse.Rendering
                 using (EndianAwareBinaryReader reader = new EndianAwareBinaryReader(meshStream))
                 {
                     Header = TrimAt0(reader.ReadString(24));
-                    if (!string.Equals(Header, MeshHeader))
+                    if (!Header.StartsWith(MeshHeader, StringComparison.Ordinal))
                         throw new FileLoadException("Unrecognized mesh format");
 
                     // Populate base mesh parameters
@@ -270,7 +270,7 @@ namespace LibreMetaverse.Rendering
             using (EndianAwareBinaryReader reader = new EndianAwareBinaryReader(meshData))
             {
                 Header = TrimAt0(reader.ReadString(24));
-                if (!string.Equals(Header, MeshHeader))
+                if (!Header.StartsWith(MeshHeader, StringComparison.Ordinal))
                     throw new FileLoadException("Unrecognized mesh format");
 
                 // Populate base mesh parameters
@@ -296,11 +296,8 @@ namespace LibreMetaverse.Rendering
                 for (int i = 0; i < NumVertices; i++)
                     Vertices[i].TexCoord = new Vector2(reader.ReadSingle(), reader.ReadSingle());
 
-                if (HasDetailTexCoords)
-                {
-                    for (int i = 0; i < NumVertices; i++)
-                        Vertices[i].DetailTexCoord = new Vector2(reader.ReadSingle(), reader.ReadSingle());
-                }
+                // LMESH-021: the detail-coordinate flag does not introduce an
+                // additional array in a complete LindenMesh file.
 
                 if (HasWeights)
                 {
@@ -332,7 +329,8 @@ namespace LibreMetaverse.Rendering
 
                 // Grab morphs
                 List<Morph> morphs = new List<Morph>();
-                string morphName = TrimAt0(reader.ReadString(64));
+                string morphName = reader.BaseStream.Length - reader.BaseStream.Position >= 64
+                    ? TrimAt0(reader.ReadString(64)) : MorphFooter;
 
                 while (morphName != MorphFooter)
                 {
@@ -356,13 +354,14 @@ namespace LibreMetaverse.Rendering
                     morphs.Add(morph);
 
                     // Grab the next name
-                    morphName = TrimAt0(reader.ReadString(64));
+                    morphName = reader.BaseStream.Length - reader.BaseStream.Position >= 64
+                        ? TrimAt0(reader.ReadString(64)) : MorphFooter;
                 }
 
                 Morphs = morphs.ToArray();
 
                 // Check if there are remaps or if we're at the end of the file
-                if (reader.BaseStream.Position < reader.BaseStream.Length - 1)
+                if (reader.BaseStream.Length - reader.BaseStream.Position >= sizeof(int))
                 {
                     NumRemaps = reader.ReadInt32();
                     VertexRemaps = new VertexRemap[NumRemaps];
