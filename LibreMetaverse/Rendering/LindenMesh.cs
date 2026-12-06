@@ -358,6 +358,7 @@ namespace LibreMetaverse.Rendering
                         ? TrimAt0(reader.ReadString(64)) : MorphFooter;
                 }
 
+                AppendGeneratedMorphs(morphs);
                 Morphs = morphs.ToArray();
 
                 // Check if there are remaps or if we're at the end of the file
@@ -401,6 +402,54 @@ namespace LibreMetaverse.Rendering
                 if (expandedJointList.Count > 0)
                     ExpandCompressedSkinWeights(expandedJointList);
             }
+        }
+
+        // LMESH-069: generated morphs share vertex indices and UV deltas with
+        // their source, but own their vertex arrays and transformed deltas.
+        private static void AppendGeneratedMorphs(List<Morph> morphs)
+        {
+            int storedCount = morphs.Count;
+            for (int i = 0; i < storedCount; i++)
+            {
+                Morph source = morphs[i];
+                switch (source.Name)
+                {
+                    case "Breast_Female_Cleavage":
+                        AddGenerated(morphs, source, "Breast_Physics_LeftRight_Driven", 2, Vector3.Zero);
+                        AddGenerated(morphs, source, "Breast_Physics_InOut_Driven", 0, Vector3.Zero); break;
+                    case "Breast_Gravity": AddGenerated(morphs, source, "Breast_Physics_UpDown_Driven", 0, Vector3.Zero); break;
+                    case "Big_Belly_Torso": AddGenerated(morphs, source, "Belly_Physics_Torso_UpDown_Driven", 1, new Vector3(0, 0, 0.05f)); break;
+                    case "Big_Belly_Legs": AddGenerated(morphs, source, "Belly_Physics_Legs_UpDown_Driven", 1, new Vector3(0, 0, 0.05f)); break;
+                    case "skirt_belly": AddGenerated(morphs, source, "Belly_Physics_Skirt_UpDown_Driven", 1, new Vector3(0, 0, 0.05f)); break;
+                    case "Small_Butt":
+                        AddGenerated(morphs, source, "Butt_Physics_UpDown_Driven", 1, new Vector3(0, 0, 0.05f));
+                        AddGenerated(morphs, source, "Butt_Physics_LeftRight_Driven", 1, new Vector3(0, 0.03f, 0)); break;
+                }
+            }
+        }
+
+        private static void AddGenerated(List<Morph> output, Morph source, string name, int method, Vector3 direction)
+        {
+            var vertices = (MorphVertex[])source.Vertices.Clone();
+            for (int i = 0; i < vertices.Length; i++)
+            {
+                var v = vertices[i];
+                if (method == 1)
+                {
+                    v.Coord = direction;
+                    v.Normal = Vector3.Zero;
+                    v.BiNormal = Vector3.Zero;
+                }
+                else if (method == 2)
+                {
+                    float sy = v.Coord.Y < 0 ? -0.75f : 0.75f;
+                    v.Coord = new Vector3(0.75f * v.Coord.X, sy * v.Coord.Y, 0.75f * v.Coord.Z);
+                    v.Normal = new Vector3(0.75f * v.Normal.X, sy * v.Normal.Y, 0.75f * v.Normal.Z);
+                    v.BiNormal = new Vector3(0.75f * v.BiNormal.X, sy * v.BiNormal.Y, 0.75f * v.BiNormal.Z);
+                }
+                vertices[i] = v;
+            }
+            output.Add(new Morph { Name = name, NumVertices = vertices.Length, Vertices = vertices });
         }
 
         #region Skin weight
