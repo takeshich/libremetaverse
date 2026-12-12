@@ -309,7 +309,12 @@ namespace LibreMetaverse.Rendering
                 Faces = new Face[NumFaces];
 
                 for (int i = 0; i < NumFaces; i++)
+                {
                     Faces[i].Indices = new[] { reader.ReadInt16(), reader.ReadInt16(), reader.ReadInt16() };
+                    foreach (short index in Faces[i].Indices)
+                        if (index < 0 || index >= NumVertices)
+                            throw new FileLoadException("Face index outside complete Linden mesh");
+                }
 
                 if (HasWeights)
                 {
@@ -334,17 +339,21 @@ namespace LibreMetaverse.Rendering
 
                 while (morphName != MorphFooter)
                 {
-                    if (reader.BaseStream.Position + 48 >= reader.BaseStream.Length)
-                        throw new FileLoadException("Encountered end of file while parsing morphs");
-
                     Morph morph = new Morph();
                     morph.Name = morphName;
                     morph.NumVertices = reader.ReadInt32();
+                    // LMESH-035/036: a zero-count morph may end at EOF.
+                    // Each record contains an index and 11 binary32 values.
+                    const int recordBytes = sizeof(uint) + 11 * sizeof(float);
+                    if (morph.NumVertices < 0 || morph.NumVertices > (reader.BaseStream.Length - reader.BaseStream.Position) / recordBytes)
+                        throw new FileLoadException("Invalid Linden morph vertex count");
                     morph.Vertices = new MorphVertex[morph.NumVertices];
 
                     for (int i = 0; i < morph.NumVertices; i++)
                     {
                         morph.Vertices[i].VertexIndex = reader.ReadUInt32();
+                        if (morph.Vertices[i].VertexIndex >= NumVertices)
+                            throw new FileLoadException("Morph index outside complete Linden mesh");
                         morph.Vertices[i].Coord = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
                         morph.Vertices[i].Normal = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
                         morph.Vertices[i].BiNormal = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
@@ -365,12 +374,16 @@ namespace LibreMetaverse.Rendering
                 if (reader.BaseStream.Length - reader.BaseStream.Position >= sizeof(int))
                 {
                     NumRemaps = reader.ReadInt32();
+                    if (NumRemaps < 0 || NumRemaps > (reader.BaseStream.Length - reader.BaseStream.Position) / (2 * sizeof(int)))
+                        throw new FileLoadException("Invalid Linden vertex remap count");
                     VertexRemaps = new VertexRemap[NumRemaps];
 
                     for (int i = 0; i < NumRemaps; i++)
                     {
                         VertexRemaps[i].RemapSource = reader.ReadInt32();
                         VertexRemaps[i].RemapDestination = reader.ReadInt32();
+                        if ((uint)VertexRemaps[i].RemapSource >= NumVertices || (uint)VertexRemaps[i].RemapDestination >= NumVertices)
+                            throw new FileLoadException("Remap index outside complete Linden mesh");
                     }
                 }
                 else
