@@ -188,7 +188,7 @@ namespace LibreMetaverse.Rendering
                 using (EndianAwareBinaryReader reader = new EndianAwareBinaryReader(meshStream))
                 {
                     Header = TrimAt0(reader.ReadString(24));
-                    if (!string.Equals(Header, MeshHeader))
+                    if (!Header.StartsWith(MeshHeader, StringComparison.Ordinal))
                         throw new FileLoadException("Unrecognized mesh format");
 
                     // Populate base mesh parameters
@@ -270,7 +270,7 @@ namespace LibreMetaverse.Rendering
             using (EndianAwareBinaryReader reader = new EndianAwareBinaryReader(meshData))
             {
                 Header = TrimAt0(reader.ReadString(24));
-                if (!string.Equals(Header, MeshHeader))
+                if (!Header.StartsWith(MeshHeader, StringComparison.Ordinal))
                     throw new FileLoadException("Unrecognized mesh format");
 
                 // Populate base mesh parameters
@@ -296,11 +296,8 @@ namespace LibreMetaverse.Rendering
                 for (int i = 0; i < NumVertices; i++)
                     Vertices[i].TexCoord = new Vector2(reader.ReadSingle(), reader.ReadSingle());
 
-                if (HasDetailTexCoords)
-                {
-                    for (int i = 0; i < NumVertices; i++)
-                        Vertices[i].DetailTexCoord = new Vector2(reader.ReadSingle(), reader.ReadSingle());
-                }
+                // LMESH-021: the detail-coordinate flag does not introduce an
+                // additional array in a complete LindenMesh file.
 
                 if (HasWeights)
                 {
@@ -312,7 +309,12 @@ namespace LibreMetaverse.Rendering
                 Faces = new Face[NumFaces];
 
                 for (int i = 0; i < NumFaces; i++)
+                {
                     Faces[i].Indices = new[] { reader.ReadInt16(), reader.ReadInt16(), reader.ReadInt16() };
+                    foreach (short index in Faces[i].Indices)
+                        if (index < 0 || index >= NumVertices)
+                            throw new FileLoadException("Face index outside complete Linden mesh");
+                }
 
                 if (HasWeights)
                 {
@@ -332,21 +334,26 @@ namespace LibreMetaverse.Rendering
 
                 // Grab morphs
                 List<Morph> morphs = new List<Morph>();
-                string morphName = TrimAt0(reader.ReadString(64));
+                string morphName = reader.BaseStream.Length - reader.BaseStream.Position >= 64
+                    ? TrimAt0(reader.ReadString(64)) : MorphFooter;
 
                 while (morphName != MorphFooter)
                 {
-                    if (reader.BaseStream.Position + 48 >= reader.BaseStream.Length)
-                        throw new FileLoadException("Encountered end of file while parsing morphs");
-
                     Morph morph = new Morph();
                     morph.Name = morphName;
                     morph.NumVertices = reader.ReadInt32();
+                    // LMESH-035/036: a zero-count morph may end at EOF.
+                    // Each record contains an index and 11 binary32 values.
+                    const int recordBytes = sizeof(uint) + 11 * sizeof(float);
+                    if (morph.NumVertices < 0 || morph.NumVertices > (reader.BaseStream.Length - reader.BaseStream.Position) / recordBytes)
+                        throw new FileLoadException("Invalid Linden morph vertex count");
                     morph.Vertices = new MorphVertex[morph.NumVertices];
 
                     for (int i = 0; i < morph.NumVertices; i++)
                     {
                         morph.Vertices[i].VertexIndex = reader.ReadUInt32();
+                        if (morph.Vertices[i].VertexIndex >= NumVertices)
+                            throw new FileLoadException("Morph index outside complete Linden mesh");
                         morph.Vertices[i].Coord = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
                         morph.Vertices[i].Normal = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
                         morph.Vertices[i].BiNormal = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
@@ -356,21 +363,27 @@ namespace LibreMetaverse.Rendering
                     morphs.Add(morph);
 
                     // Grab the next name
-                    morphName = TrimAt0(reader.ReadString(64));
+                    morphName = reader.BaseStream.Length - reader.BaseStream.Position >= 64
+                        ? TrimAt0(reader.ReadString(64)) : MorphFooter;
                 }
 
+                AppendGeneratedMorphs(morphs);
                 Morphs = morphs.ToArray();
 
                 // Check if there are remaps or if we're at the end of the file
-                if (reader.BaseStream.Position < reader.BaseStream.Length - 1)
+                if (reader.BaseStream.Length - reader.BaseStream.Position >= sizeof(int))
                 {
                     NumRemaps = reader.ReadInt32();
+                    if (NumRemaps < 0 || NumRemaps > (reader.BaseStream.Length - reader.BaseStream.Position) / (2 * sizeof(int)))
+                        throw new FileLoadException("Invalid Linden vertex remap count");
                     VertexRemaps = new VertexRemap[NumRemaps];
 
                     for (int i = 0; i < NumRemaps; i++)
                     {
                         VertexRemaps[i].RemapSource = reader.ReadInt32();
                         VertexRemaps[i].RemapDestination = reader.ReadInt32();
+                        if ((uint)VertexRemaps[i].RemapSource >= NumVertices || (uint)VertexRemaps[i].RemapDestination >= NumVertices)
+                            throw new FileLoadException("Remap index outside complete Linden mesh");
                     }
                 }
                 else
@@ -402,6 +415,54 @@ namespace LibreMetaverse.Rendering
                 if (expandedJointList.Count > 0)
                     ExpandCompressedSkinWeights(expandedJointList);
             }
+        }
+
+        // LMESH-069: generated morphs share vertex indices and UV deltas with
+        // their source, but own their vertex arrays and transformed deltas.
+        private static void AppendGeneratedMorphs(List<Morph> morphs)
+        {
+            int storedCount = morphs.Count;
+            for (int i = 0; i < storedCount; i++)
+            {
+                Morph source = morphs[i];
+                switch (source.Name)
+                {
+                    case "Breast_Female_Cleavage":
+                        AddGenerated(morphs, source, "Breast_Physics_LeftRight_Driven", 2, Vector3.Zero);
+                        AddGenerated(morphs, source, "Breast_Physics_InOut_Driven", 0, Vector3.Zero); break;
+                    case "Breast_Gravity": AddGenerated(morphs, source, "Breast_Physics_UpDown_Driven", 0, Vector3.Zero); break;
+                    case "Big_Belly_Torso": AddGenerated(morphs, source, "Belly_Physics_Torso_UpDown_Driven", 1, new Vector3(0, 0, 0.05f)); break;
+                    case "Big_Belly_Legs": AddGenerated(morphs, source, "Belly_Physics_Legs_UpDown_Driven", 1, new Vector3(0, 0, 0.05f)); break;
+                    case "skirt_belly": AddGenerated(morphs, source, "Belly_Physics_Skirt_UpDown_Driven", 1, new Vector3(0, 0, 0.05f)); break;
+                    case "Small_Butt":
+                        AddGenerated(morphs, source, "Butt_Physics_UpDown_Driven", 1, new Vector3(0, 0, 0.05f));
+                        AddGenerated(morphs, source, "Butt_Physics_LeftRight_Driven", 1, new Vector3(0, 0.03f, 0)); break;
+                }
+            }
+        }
+
+        private static void AddGenerated(List<Morph> output, Morph source, string name, int method, Vector3 direction)
+        {
+            var vertices = (MorphVertex[])source.Vertices.Clone();
+            for (int i = 0; i < vertices.Length; i++)
+            {
+                var v = vertices[i];
+                if (method == 1)
+                {
+                    v.Coord = direction;
+                    v.Normal = Vector3.Zero;
+                    v.BiNormal = Vector3.Zero;
+                }
+                else if (method == 2)
+                {
+                    float sy = v.Coord.Y < 0 ? -0.75f : 0.75f;
+                    v.Coord = new Vector3(0.75f * v.Coord.X, sy * v.Coord.Y, 0.75f * v.Coord.Z);
+                    v.Normal = new Vector3(0.75f * v.Normal.X, sy * v.Normal.Y, 0.75f * v.Normal.Z);
+                    v.BiNormal = new Vector3(0.75f * v.BiNormal.X, sy * v.BiNormal.Y, 0.75f * v.BiNormal.Z);
+                }
+                vertices[i] = v;
+            }
+            output.Add(new Morph { Name = name, NumVertices = vertices.Length, Vertices = vertices });
         }
 
         #region Skin weight
