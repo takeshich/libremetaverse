@@ -271,7 +271,13 @@ namespace LibreMetaverse
 
             try
             {
-                var (response, data) = await Simulator.Client.HttpCapsClient.PostAsync(_SeedCapsURI, OSDFormat.Xml, Caps.AllCapabilities, _HttpCts.Token);
+                var requested = AllCapabilities;
+                if (Simulator.Client.Terrain.RequestPbrTerrain)
+                {
+                    requested = (OSDArray)AllCapabilities.Copy();
+                    requested.Add("VTPBR");
+                }
+                var (response, data) = await Simulator.Client.HttpCapsClient.PostAsync(_SeedCapsURI, OSDFormat.Xml, requested, _HttpCts.Token);
                 SeedRequestCompleteHandler(response, data, null);
             }
             catch (Exception ex)
