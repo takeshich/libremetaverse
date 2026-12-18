@@ -55,6 +55,27 @@ namespace LibreMetaverse.Tests
             _client.AddCapability("ModifyRegion", new Uri(CapUrl));
         }
 
+        [Test]
+        public void MaterialRequestAndUploadEnvelopeRoundTrip()
+        {
+            Assert.That(_client.Assets.AssetTypeToString(AssetType.Material), Is.EqualTo("material"));
+            var asset = (AssetMaterial)_client.Assets.CreateAssetWrapper(AssetType.Material);
+            var source = new AssetMaterial { RoughnessFactor = .25f };
+            source.TextureIds[0] = UUID.Random();
+            var envelope = new StructuredData.OSDMap
+            {
+                ["version"] = "1.1", ["type"] = "GLTF 2.0", ["data"] = source.ToJson()
+            };
+            var bytes = StructuredData.OSDParser.SerializeLLSDBinary(envelope);
+            asset.AssetData = bytes;
+            Assert.That(asset.Decode(), Is.True);
+            Assert.That(asset.TextureIds[0], Is.EqualTo(source.TextureIds[0]));
+            Assert.That(asset.RoughnessFactor, Is.EqualTo(.25f));
+            Assert.That(asset.AssetData, Is.SameAs(bytes));
+            asset.AssetData = new byte[] { 0xff, 0x4f, 0xff, 0x51 };
+            Assert.That(asset.Decode(), Is.False);
+        }
+
         [TearDown]
         public void TearDown()
         {

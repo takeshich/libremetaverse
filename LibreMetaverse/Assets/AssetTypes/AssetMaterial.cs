@@ -263,8 +263,16 @@ namespace LibreMetaverse.Assets
 
             try
             {
-                var json = Encoding.UTF8.GetString(AssetData);
-                if (!(OSDParser.DeserializeJson(json) is OSDMap doc)) { return false; }
+                // ViewerAsset can return the LLSD envelope written by EncodeMaterialAsset.
+                // Keep the original asset bytes intact for caching and direct glTF input.
+                var payload = Encoding.ASCII.GetString(AssetData, 0, Math.Min(15, AssetData.Length)) == "<?llsd/binary?>"
+                    ? OSDParser.DeserializeLLSDBinary(AssetData) : OSDParser.Deserialize(AssetData);
+                if (!(payload is OSDMap doc)) return false;
+                if (doc["type"].AsString() == "GLTF 2.0")
+                {
+                    if (!(OSDParser.DeserializeJson(doc["data"].AsString()) is OSDMap inner)) return false;
+                    doc = inner;
+                }
 
                 // images[] → UUID array
                 var imageUuids = Array.Empty<UUID>();

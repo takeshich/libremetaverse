@@ -1421,6 +1421,7 @@ namespace LibreMetaverse
             simulator.TerrainStartHeight01 = handshake.RegionInfo.TerrainStartHeight01;
             simulator.TerrainStartHeight10 = handshake.RegionInfo.TerrainStartHeight10;
             simulator.TerrainStartHeight11 = handshake.RegionInfo.TerrainStartHeight11;
+            simulator.CurrentTerrainSettings = new Simulator.TerrainSettings(handshake.RegionInfo);
             simulator.WaterHeight = handshake.RegionInfo.WaterHeight;
             simulator.Flags = (RegionFlags)handshake.RegionInfo.RegionFlags;
             simulator.BillableFactor = handshake.RegionInfo.BillableFactor;

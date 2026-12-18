@@ -377,6 +377,28 @@ namespace LibreMetaverse
         public UUID TerrainDetail2 = UUID.Zero;
         /// <summary></summary>
         public UUID TerrainDetail3 = UUID.Zero;
+
+        /// <summary>One immutable set per received handshake. Order is 00, 01, 10, 11.</summary>
+        public sealed class TerrainSettings
+        {
+            public IReadOnlyList<UUID> Slots { get; }
+            public IReadOnlyList<float> Starts { get; }
+            public IReadOnlyList<float> Ranges { get; }
+
+            internal TerrainSettings(Packets.RegionHandshakePacket.RegionInfoBlock block)
+            {
+                Slots = Array.AsReadOnly(new[] { block.TerrainDetail0, block.TerrainDetail1, block.TerrainDetail2, block.TerrainDetail3 });
+                Starts = Array.AsReadOnly(new[] { block.TerrainStartHeight00, block.TerrainStartHeight01, block.TerrainStartHeight10, block.TerrainStartHeight11 });
+                Ranges = Array.AsReadOnly(new[] { block.TerrainHeightRange00, block.TerrainHeightRange01, block.TerrainHeightRange10, block.TerrainHeightRange11 });
+            }
+        }
+
+        private TerrainSettings? _terrainSettings;
+        public TerrainSettings? CurrentTerrainSettings
+        {
+            get => Volatile.Read(ref _terrainSettings);
+            internal set => Volatile.Write(ref _terrainSettings, value);
+        }
         /// <summary>true if your agent has Estate Manager rights on this region</summary>
         public bool IsEstateManager;
         /// <summary></summary>

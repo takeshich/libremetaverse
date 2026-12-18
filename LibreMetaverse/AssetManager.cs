@@ -526,6 +526,8 @@ namespace LibreMetaverse
                     return "link";
                 case AssetType.LinkFolder:
                     return "link_f";
+                case AssetType.Material:
+                    return "material";
                 case AssetType.Mesh:
                     return "mesh";
                 case AssetType.Widget:
@@ -1528,6 +1530,9 @@ namespace LibreMetaverse
                     break;
                 case AssetType.CallingCard:
                     asset = new AssetCallingCard();
+                    break;
+                case AssetType.Material:
+                    asset = new AssetMaterial();
                     break;
                 case AssetType.Settings:
                     asset = new AssetSettings();
