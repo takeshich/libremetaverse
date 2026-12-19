@@ -135,8 +135,65 @@ namespace LibreMetaverse.Tests
         }
 
         [Test]
-        public void TerseMovementPreservesAssignmentAndExplicitEmptyListClearsOnlyIds()
+        public void TerrainRequestIsScopedToExplicitOpenSimLogins()
         {
+            var connection = _client.Settings.Connection;
+            const string local = "http://127.0.0.1:9000/";
+            connection.SetOpenSimTarget(local, true);
+            Assert.That(Caps.SeedCapabilities(connection.IsOpenSim, true).Contains("VTPBR"), Is.True);
+            Assert.That(Caps.SeedCapabilities(connection.IsOpenSim, false).Contains("VTPBR"), Is.False);
+            foreach (var uri in new[] { Settings.AgniLoginServer, Settings.AditiLoginServer, local })
+            {
+                connection.SetOpenSimTarget(uri, uri != local);
+                Assert.That(connection.IsOpenSim, Is.False);
+                var caps = Caps.SeedCapabilities(connection.IsOpenSim, true);
+                Assert.That(caps.Contains("VTPBR"), Is.False);
+                Assert.That(caps.Contains("ModifyMaterialParams"), Is.True);
+            }
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void OnlyOpenSimFullUpdatesClearOmittedMaterials(bool openSim)
+        {
+            _client.Settings.Connection.SetOpenSimTarget("http://localhost/", openSim);
+            var id = UUID.Random();
+            var material = UUID.Random();
+            var assigned = new byte[25];
+            new byte[] { 1,128,0,18,0,0,0,1,0 }.CopyTo(assigned,0);
+            material.ToBytes(assigned,9);
+            var expected = openSim ? UUID.Zero : material;
+            UpdateFaces(id, assigned);
+            Assert.That(UpdateFaces(id, new byte[] { 1,128,0,1,0,0,0,1 }).GetFaceMaterial(0), Is.EqualTo(material));
+            Assert.That(UpdateFaces(id, new byte[0]).GetFaceMaterial(0), Is.EqualTo(expected));
+            UpdateFaces(id, assigned);
+            var sculpt = new byte[24];
+            new byte[] { 1,48,0,17,0,0,0 }.CopyTo(sculpt,0);
+            id.ToBytes(sculpt,7);
+            var prim = UpdateFaces(id, sculpt);
+            Assert.That(prim.Sculpt.SculptTexture, Is.EqualTo(id));
+            Assert.That(prim.GetFaceMaterial(0), Is.EqualTo(expected));
+            Assert.That(UpdateFaces(id, assigned).GetFaceMaterial(0), Is.EqualTo(material));
+
+            // Compressed header (84), zero extra count (1), shape (23), TE length (4).
+            var texture = new Primitive.TextureEntry(UUID.Random()).GetBytes();
+            var data = new byte[112 + texture.Length - 16];
+            id.ToBytes(data,0);
+            data[16] = 42;
+            data[20] = (byte)PCode.Prim;
+            data[108] = (byte)(texture.Length - 16);
+            System.Array.Copy(texture,0,data,112,texture.Length - 16);
+            Receive(new ObjectUpdateCompressedPacket { ObjectData = new[] {
+                new ObjectUpdateCompressedPacket.ObjectDataBlock { Data = data }
+            } }, "ObjectUpdateCompressedHandler");
+            Assert.That(prim.GetFaceMaterial(0), Is.EqualTo(expected));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TerseMovementPreservesAssignmentAndExplicitEmptyListClearsOnlyIds(bool openSim)
+        {
+            _client.Settings.Connection.SetOpenSimTarget("http://localhost/", openSim);
             // Material fields from #333. Other object data is synthetic.
             var id = UUID.Random();
             var material = new UUID("02250522-bdf5-f384-920c-572db23893eb");
