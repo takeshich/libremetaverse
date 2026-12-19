@@ -66,7 +66,10 @@ namespace LibreMetaverse.Rendering
         Open = 0x0080,
         Flat = 0x0100,
         Top = 0x0200,
-        Bottom = 0x0400
+        Bottom = 0x0400,
+        // Mesh attribute coverage, independent of the decoded values (zero UV is valid).
+        HasVertexNormals = 0x0800,
+        HasTexCoord0 = 0x1000
     }
 
     public enum DetailLevel
@@ -531,6 +534,11 @@ namespace LibreMetaverse.Rendering
                             int numVerts = posBytes.Length / 6;
                             oface.TexCoords1 = new List<Vector2>(numVerts);
                         }
+
+                        if (posBytes.Length > 0 && norBytes?.Length == posBytes.Length)
+                            oface.Mask |= FaceMask.HasVertexNormals;
+                        if (posBytes.Length > 0 && texBytes?.Length == posBytes.Length / 6 * 4)
+                            oface.Mask |= FaceMask.HasTexCoord0;
 
                         // Extract the vertex position data
                         // If present normals and texture coordinates too
