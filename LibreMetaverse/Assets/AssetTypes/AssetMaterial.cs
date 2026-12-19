@@ -257,7 +257,11 @@ namespace LibreMetaverse.Assets
             AssetData = Encoding.UTF8.GetBytes(OSDParser.SerializeJsonString(doc, true));
         }
 
-        public sealed override bool Decode()
+        public sealed override bool Decode() => Decode(false);
+
+        public bool DecodeFaceMaterial() => Decode(true);
+
+        private bool Decode(bool requireEnvelope)
         {
             if (AssetData == null || AssetData.Length == 0) { return false; }
 
@@ -268,6 +272,10 @@ namespace LibreMetaverse.Assets
                 var payload = Encoding.ASCII.GetString(AssetData, 0, Math.Min(15, AssetData.Length)) == "<?llsd/binary?>"
                     ? OSDParser.DeserializeLLSDBinary(AssetData) : OSDParser.Deserialize(AssetData);
                 if (!(payload is OSDMap doc)) return false;
+                if (requireEnvelope && (doc["version"].Type != OSDType.String ||
+                    (doc["version"].AsString() != "1.0" && doc["version"].AsString() != "1.1") ||
+                    doc["type"].Type != OSDType.String || doc["type"].AsString() != "GLTF 2.0" ||
+                    doc["data"].Type != OSDType.String)) return false;
                 if (doc["type"].AsString() == "GLTF 2.0")
                 {
                     if (!(OSDParser.DeserializeJson(doc["data"].AsString()) is OSDMap inner)) return false;

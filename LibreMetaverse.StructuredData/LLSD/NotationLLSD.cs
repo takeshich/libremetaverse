@@ -350,6 +350,7 @@ namespace LibreMetaverse.StructuredData
             if (character < 0)
                 throw new OSDException("Notation LLSD parsing: Unexpected end of array discovered.");
 
+            if (osdArray.Count == 0) reader.Read(); // Consume ] even when no element consumed it.
             return (OSD)osdArray;
         }
 
@@ -386,6 +387,7 @@ namespace LibreMetaverse.StructuredData
             if (character < 0)
                 throw new OSDException("Notation LLSD parsing: Unexpected end of map discovered.");
 
+            if (osdMap.Count == 0) reader.Read(); // Consume } before the next override.
             return (OSD)osdMap;
         }
 

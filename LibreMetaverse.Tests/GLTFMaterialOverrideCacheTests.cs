@@ -40,7 +40,7 @@ namespace LibreMetaverse.Tests
     /// reference viewer (LLGLTFMaterialList::applyOverrideMessage in llgltfmateriallist.cpp): the
     /// LLSD notation payload is {"id": local_id, "te": [face...], "od": [override...]} with "od"
     /// entries parsed via the same compact override shape as ModifyRegion's terrain overrides
-    /// (LLGLTFMaterial::applyOverrideLLSD); an empty/absent "te" array means all overrides were
+    /// (LLGLTFMaterial::applyOverrideLLSD); an empty "te" array means all overrides were
     /// removed. The cache lives on <see cref="Simulator.GLTFMaterialOverrides"/>, keyed by local ID,
     /// and is authoritative even when the object itself isn't tracked yet (mirrors
     /// LLViewerRegion::cacheFullUpdateGLTFOverride/applyCacheMiscExtras).
@@ -89,6 +89,68 @@ namespace LibreMetaverse.Tests
             data["te"] = te;
             data["od"] = od;
             return data;
+        }
+
+        [Test]
+        public void MissingListPreservesTypesAndEmptyListNotifies()
+        {
+            int notifications = 0;
+            _client.Objects.GLTFMaterialOverrideReceived += (_, _) => notifications++;
+            RaiseOverrideMessage(_client, _sim, BuildPayload(42, (1, new OSDMap
+                { ["bc"] = OSD.FromInteger(1), ["mf"] = OSD.FromReal(0.25) })));
+            RaiseOverrideMessage(_client, _sim, new OSDMap { ["id"] = OSD.FromInteger(42) });
+            var fields = _sim.GLTFMaterialOverrides[42].Fields[1];
+            Assert.That(fields.HasColor);
+            Assert.That(fields.BaseColor.Type, Is.EqualTo(OSDType.Integer));
+            Assert.That(fields.Metallic.Type, Is.EqualTo(OSDType.Real));
+            Assert.That(fields.HasEmission, Is.False);
+            RaiseOverrideMessage(_client, _sim, BuildPayload(42));
+            Assert.That(_sim.GLTFMaterialOverrides.ContainsKey(42), Is.False);
+            Assert.That(notifications, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void ExtraParametersReplaceOnlyOnExplicitMaterialList()
+        {
+            var prim = new Primitive();
+            Assert.That(prim.GetFaceMaterial(3), Is.Null);
+            var id = UUID.Random();
+            var data = new byte[25] { 1,128,0,18,0,0,0,1,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 };
+            id.ToBytes(data,9);
+            prim.SetExtraParamsFromBytes(data,0);
+            prim.SetExtraParamsFromBytes(new byte[]{0},0);
+            Assert.That(prim.GetFaceMaterial(3), Is.EqualTo(id));
+            Assert.That(prim.GetFaceMaterial(2), Is.EqualTo(UUID.Zero));
+            prim.SetExtraParamsFromBytes(new byte[]{1,128,0,1,0,0,0,0},0);
+            Assert.That(prim.GetFaceMaterial(3), Is.EqualTo(UUID.Zero));
+        }
+
+        [Test]
+        public void TextureEntryInheritsAndClearsWithoutLeakingAcrossObjectIds()
+        {
+            var prim = new Primitive();
+            prim.AssignObjectId(UUID.Random());
+            var te = new Primitive.TextureEntry(UUID.Random());
+            var id = UUID.Random();
+            te.DefaultTexture.RenderMaterialID = id;
+            te.CreateFace(2).RenderMaterialID = UUID.Zero;
+            var bytes = te.GetBytes();
+            prim.ReadMaterialFaces(new Primitive.TextureEntry(bytes,0,bytes.Length));
+            prim.ReadMaterialFaces(new Primitive.TextureEntry(UUID.Zero));
+            Assert.That(prim.GetFaceMaterial(1), Is.EqualTo(id));
+            Assert.That(prim.GetFaceMaterial(2), Is.EqualTo(UUID.Zero));
+            prim.AssignObjectId(UUID.Random());
+            Assert.That(prim.GetFaceMaterial(1), Is.Null);
+        }
+
+        [TestCase("1.0", true)]
+        [TestCase("1.1", true)]
+        [TestCase("2.0", false)]
+        public void CheckMaterialEnvelope(string version, bool accepted)
+        {
+            var doc = new OSDMap { ["type"]="GLTF 2.0", ["version"]=version, ["data"]="{\"materials\":[{}]}" };
+            var m = new AssetMaterial { AssetData=OSDParser.SerializeLLSDBinary(doc) };
+            Assert.That(m.DecodeFaceMaterial(), Is.EqualTo(accepted));
         }
 
         private static OSDMap SimpleOverride(Color4 baseColor)

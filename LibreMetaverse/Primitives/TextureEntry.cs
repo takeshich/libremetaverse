@@ -599,6 +599,7 @@ namespace LibreMetaverse
         public class TextureEntry
         {
             public const int MAX_FACES = 45;
+            public bool HasRenderMaterialIds { get; private set; }
             public static readonly UUID WHITE_TEXTURE = new UUID("5748decc-f629-461c-9a36-a35a221fe21f");
 
             /// <summary></summary>
@@ -648,6 +649,7 @@ namespace LibreMetaverse
             /// <param name="source">TextureEntry to copy</param>
             public TextureEntry(TextureEntry source)
             {
+                HasRenderMaterialIds = source.HasRenderMaterialIds;
                 DefaultTexture = source.DefaultTexture != null
                     ? (TextureEntryFace)source.DefaultTexture.Clone()
                     : null;
@@ -956,6 +958,7 @@ namespace LibreMetaverse
                 #region RenderMaterialID
                 if (i - pos + 16 <= length)
                 {
+                    HasRenderMaterialIds = true;
                     DefaultTexture.RenderMaterialID = new UUID(data, i);
                     i += 16;
 
