@@ -1311,8 +1311,12 @@ namespace LibreMetaverse
             if (!string.IsNullOrEmpty(desc)) prim.Properties.Description = desc;
         }
 
-        public int SetExtraParamsFromBytes(byte[] data, int pos)
+        public int SetExtraParamsFromBytes(byte[] data, int pos) =>
+            SetExtraParamsFromBytes(data, pos, out _);
+
+        internal int SetExtraParamsFromBytes(byte[] data, int pos, out bool hasMaterialBlock)
         {
+            hasMaterialBlock = false;
             int i = pos;
             int totalLength = 1;
 
@@ -1330,7 +1334,10 @@ namespace LibreMetaverse
                 i += 4;
 
                 if (type == ExtraParamType.RenderMaterial)
+                {
+                    hasMaterialBlock = true;
                     ReadMaterialFaces(data, i, paramLength);
+                }
                 else if (type == ExtraParamType.Flexible)
                     Flexible = new FlexibleData(data, i);
                 else if (type == ExtraParamType.Light)

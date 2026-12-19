@@ -265,18 +265,22 @@ namespace LibreMetaverse
             "InventoryAPIv3",
             "LibraryAPIv3"
         };
+        internal static OSDArray SeedCapabilities(bool openSim, bool requestTerrain)
+        {
+            if (!openSim || !requestTerrain) return AllCapabilities;
+            var requested = (OSDArray)AllCapabilities.Copy();
+            requested.Add("VTPBR");
+            return requested;
+        }
+
         private async Task MakeSeedRequestAsync()
         {
             if (Simulator == null || !Simulator.Client.Network.Connected) { return; }
 
             try
             {
-                var requested = AllCapabilities;
-                if (Simulator.Client.Terrain.RequestPbrTerrain)
-                {
-                    requested = (OSDArray)AllCapabilities.Copy();
-                    requested.Add("VTPBR");
-                }
+                var requested = SeedCapabilities(Simulator.Client.Settings.Connection.IsOpenSim,
+                    Simulator.Client.Terrain.RequestPbrTerrain);
                 var (response, data) = await Simulator.Client.HttpCapsClient.PostAsync(_SeedCapsURI, OSDFormat.Xml, requested, _HttpCts.Token);
                 SeedRequestCompleteHandler(response, data, null);
             }

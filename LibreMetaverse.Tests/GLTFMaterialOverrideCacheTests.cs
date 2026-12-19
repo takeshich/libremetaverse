@@ -109,6 +109,121 @@ namespace LibreMetaverse.Tests
             Assert.That(notifications, Is.EqualTo(2));
         }
 
+        private void Receive(Packet packet, string handler)
+        {
+            var method = typeof(ObjectManager).GetMethod(handler, BindingFlags.Instance | BindingFlags.NonPublic);
+            method.Invoke(_client.Objects, new object[] { null, new PacketReceivedEventArgs(packet, _sim) });
+        }
+
+        private Primitive UpdateFaces(UUID objectId, byte[] extra)
+        {
+            // A default TE without face exceptions ends with one render UUID.
+            // The captured updates did not carry this extension.
+            var texture = new Primitive.TextureEntry(UUID.Random()).GetBytes();
+            System.Array.Resize(ref texture, texture.Length - 16);
+            var block = new ObjectUpdatePacket.ObjectDataBlock
+            {
+                ID = 42, FullID = objectId, PCode = (byte)PCode.Prim, ObjectData = new byte[60],
+                NameValue = new byte[0], TextColor = new byte[4], Text = new byte[0],
+                MediaURL = new byte[0], TextureEntry = texture, ExtraParams = extra,
+                TextureAnim = new byte[0], PSBlock = new byte[0], Data = new byte[0]
+            };
+            Receive(new ObjectUpdatePacket { ObjectData = new[] { block } }, "ObjectUpdateHandler");
+            var prim = _sim.ObjectsPrimitives[42];
+            Assert.That(prim.Textures.HasRenderMaterialIds, Is.False);
+            return prim;
+        }
+
+        [Test]
+        public void TerrainRequestIsScopedToExplicitOpenSimLogins()
+        {
+            var connection = _client.Settings.Connection;
+            const string local = "http://127.0.0.1:9000/";
+            connection.SetOpenSimTarget(local, true);
+            Assert.That(Caps.SeedCapabilities(connection.IsOpenSim, true).Contains("VTPBR"), Is.True);
+            Assert.That(Caps.SeedCapabilities(connection.IsOpenSim, false).Contains("VTPBR"), Is.False);
+            foreach (var uri in new[] { Settings.AgniLoginServer, Settings.AditiLoginServer, local })
+            {
+                connection.SetOpenSimTarget(uri, uri != local);
+                Assert.That(connection.IsOpenSim, Is.False);
+                var caps = Caps.SeedCapabilities(connection.IsOpenSim, true);
+                Assert.That(caps.Contains("VTPBR"), Is.False);
+                Assert.That(caps.Contains("ModifyMaterialParams"), Is.True);
+            }
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void OnlyOpenSimFullUpdatesClearOmittedMaterials(bool openSim)
+        {
+            _client.Settings.Connection.SetOpenSimTarget("http://localhost/", openSim);
+            var id = UUID.Random();
+            var material = UUID.Random();
+            var assigned = new byte[25];
+            new byte[] { 1,128,0,18,0,0,0,1,0 }.CopyTo(assigned,0);
+            material.ToBytes(assigned,9);
+            var expected = openSim ? UUID.Zero : material;
+            UpdateFaces(id, assigned);
+            Assert.That(UpdateFaces(id, new byte[] { 1,128,0,1,0,0,0,1 }).GetFaceMaterial(0), Is.EqualTo(material));
+            Assert.That(UpdateFaces(id, new byte[0]).GetFaceMaterial(0), Is.EqualTo(expected));
+            UpdateFaces(id, assigned);
+            var sculpt = new byte[24];
+            new byte[] { 1,48,0,17,0,0,0 }.CopyTo(sculpt,0);
+            id.ToBytes(sculpt,7);
+            var prim = UpdateFaces(id, sculpt);
+            Assert.That(prim.Sculpt.SculptTexture, Is.EqualTo(id));
+            Assert.That(prim.GetFaceMaterial(0), Is.EqualTo(expected));
+            Assert.That(UpdateFaces(id, assigned).GetFaceMaterial(0), Is.EqualTo(material));
+
+            // Compressed header (84), zero extra count (1), shape (23), TE length (4).
+            var texture = new Primitive.TextureEntry(UUID.Random()).GetBytes();
+            var data = new byte[112 + texture.Length - 16];
+            id.ToBytes(data,0);
+            data[16] = 42;
+            data[20] = (byte)PCode.Prim;
+            data[108] = (byte)(texture.Length - 16);
+            System.Array.Copy(texture,0,data,112,texture.Length - 16);
+            Receive(new ObjectUpdateCompressedPacket { ObjectData = new[] {
+                new ObjectUpdateCompressedPacket.ObjectDataBlock { Data = data }
+            } }, "ObjectUpdateCompressedHandler");
+            Assert.That(prim.GetFaceMaterial(0), Is.EqualTo(expected));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TerseMovementPreservesAssignmentAndExplicitEmptyListClearsOnlyIds(bool openSim)
+        {
+            _client.Settings.Connection.SetOpenSimTarget("http://localhost/", openSim);
+            // Material fields from #333. Other object data is synthetic.
+            var id = UUID.Random();
+            var material = new UUID("02250522-bdf5-f384-920c-572db23893eb");
+            var assigned = new byte[25];
+            new byte[] { 1, 128, 0, 18, 0, 0, 0, 1, 0 }.CopyTo(assigned, 0);
+            material.ToBytes(assigned, 9);
+            var prim = UpdateFaces(id, assigned);
+            Assert.That(prim.GetFaceMaterial(0), Is.EqualTo(material));
+            RaiseOverrideMessage(_client, _sim, BuildPayload(42, (0, new OSDMap { ["mf"] = OSD.FromReal(0.25) })));
+
+            var movement = new byte[44];
+            movement[0] = 42;
+            movement[4] = 7;
+            Receive(new ImprovedTerseObjectUpdatePacket { ObjectData = new[] {
+                new ImprovedTerseObjectUpdatePacket.ObjectDataBlock { Data = movement, TextureEntry = new byte[0] }
+            } }, "ImprovedTerseObjectUpdateHandler");
+            Assert.That(prim.PrimData.State, Is.EqualTo(7));
+            Assert.That(prim.GetFaceMaterial(0), Is.EqualTo(material));
+
+            prim = UpdateFaces(id, new byte[] { 1, 128, 0, 1, 0, 0, 0, 0 });
+            Assert.That(prim.GetFaceMaterial(0), Is.EqualTo(UUID.Zero));
+            Assert.That(_sim.GLTFMaterialOverrides[42].Fields.ContainsKey(0), Is.True);
+            prim = UpdateFaces(id, assigned);
+            Assert.That(prim.GetFaceMaterial(0), Is.EqualTo(material));
+            Assert.That(prim.Textures.GetFace(0).MaterialOverride, Is.Not.Null);
+            RaiseOverrideMessage(_client, _sim, BuildPayload(42));
+            Assert.That(_sim.GLTFMaterialOverrides.ContainsKey(42), Is.False);
+            Assert.That(prim.GetFaceMaterial(0), Is.EqualTo(material));
+        }
+
         [Test]
         public void ExtraParametersReplaceOnlyOnExplicitMaterialList()
         {
