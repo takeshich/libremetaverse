@@ -348,9 +348,10 @@ namespace LibreMetaverse
                         prim.TextureAnim = new Primitive.TextureAnimation(block.TextureAnim, 0);
                         prim.ParticleSys = new Primitive.ParticleSystem(block.PSBlock, 0);
                         var previousMaterials = prim.MaterialSnapshot;
-                        prim.SetExtraParamsFromBytes(block.ExtraParams, 0);
-                        if (ReferenceEquals(previousMaterials, prim.MaterialSnapshot))
-                            prim.ReadMaterialFaces(prim.Textures);
+                        int length = prim.SetExtraParamsFromBytes(block.ExtraParams, 0, out bool hasMaterialBlock);
+                        if (length == block.ExtraParams.Length)
+                            prim.FinishMaterialUpdate(previousMaterials, hasMaterialBlock,
+                                simulator.Caps?.OpenSimMaterialUpdates == true && block.TextureEntry.Length >= 16);
 
                         // PCode-specific data
                         switch (pcode)
@@ -825,7 +826,9 @@ namespace LibreMetaverse
 
                     // Extra parameters
                     var previousMaterials = prim.MaterialSnapshot;
-                    i += prim.SetExtraParamsFromBytes(block.Data, i);
+                    int extraLength = prim.SetExtraParamsFromBytes(block.Data, i, out bool hasMaterialBlock);
+                    if (extraLength <= 0) continue;
+                    i += extraLength;
 
                     //Sound data
                     if ((flags & CompressedFlags.HasSound) != 0)
@@ -897,8 +900,8 @@ namespace LibreMetaverse
                     var textureEntryLength = (int)Utils.BytesToUInt(block.Data, i);
                     i += 4;
                     prim.Textures = new Primitive.TextureEntry(block.Data, i, textureEntryLength);
-                    if (ReferenceEquals(previousMaterials, prim.MaterialSnapshot))
-                        prim.ReadMaterialFaces(prim.Textures);
+                    prim.FinishMaterialUpdate(previousMaterials, hasMaterialBlock, simulator.Caps?.OpenSimMaterialUpdates == true
+                        && textureEntryLength >= 16 && textureEntryLength <= block.Data.Length - i);
                     ApplyCachedGLTFMaterialOverride(simulator, prim);
                     i += textureEntryLength;
 

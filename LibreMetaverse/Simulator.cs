@@ -1086,6 +1086,7 @@ namespace LibreMetaverse
             {
                 if (Caps._SeedCapsURI == seedcaps && !changedSim) return;
 
+                SimVersion = string.Empty;
                 Logger.Warn("Unexpected change of seed capability", Client);
                 Caps.Disconnect(true);
                 Caps = null;
@@ -1094,7 +1095,10 @@ namespace LibreMetaverse
             // Connect to the CAPS system
             if (seedcaps != null)
             {
-                Caps = new Caps(this, seedcaps);
+                Features = new SimulatorFeatures(this);
+                var caps = new Caps(this, seedcaps);
+                Caps = caps;
+                caps.Start();
             }
             else
             {
@@ -1115,6 +1119,7 @@ namespace LibreMetaverse
             // Stop background timer tasks
             StopTimerTasks();
 
+            SimVersion = string.Empty;
             // Kill the current CAPS system
             if (Caps != null)
             {

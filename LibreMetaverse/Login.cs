@@ -653,6 +653,7 @@ namespace LibreMetaverse
 
         #region Private Members
         
+        internal volatile GridSession ActiveGrid = new GridSession();
         private LoginParams? CurrentContext = null;
         // Cancellation token source for the active login request
         private CancellationTokenSource? loginCts;
@@ -699,6 +700,7 @@ namespace LibreMetaverse
         /// <returns>Whether we are able to connect to a simulator using this data</returns>
         public bool Login(LoginResponseData response)
         {
+            ActiveGrid = new GridSession(); // No verified login origin for injected responses.
             LoginResponseData = response;
 
             Client.Network.CircuitCode = (uint)response.CircuitCode;
@@ -894,6 +896,7 @@ namespace LibreMetaverse
         /// </summary>
         public void AbortLogin()
         {
+            ActiveGrid = new GridSession();
             var loginParams = CurrentContext;
             CurrentContext = null; // Will force any pending callbacks to bail out early
             // Cancel any active login request
@@ -1055,7 +1058,8 @@ namespace LibreMetaverse
                 $"Logging in as {loginParams.FirstName} {loginParams.LastName}...");
 
             // Start an asynchronous login flow using a proper async method (no Task.Run fire-and-forget)
-            var loginTask = PerformLoginAsync(loginUri, loginLLSD, loginCts.Token);
+            var session = ActiveGrid = new GridSession();
+            var loginTask = PerformLoginAsync(loginUri, loginLLSD, loginCts.Token, session);
 
             // Observe exceptions to avoid unobserved task exceptions and log them
             loginTask.ContinueWith(t =>
@@ -1067,20 +1071,25 @@ namespace LibreMetaverse
 
         // Perform the HTTP POST and handle the LLSD reply asynchronously.
         // Separated into its own async method to avoid Task.Run and allow the Task to be observed.
-        private async Task PerformLoginAsync(Uri loginUri, OSDMap loginLLSD, CancellationToken token)
+        private async Task PerformLoginAsync(Uri loginUri, OSDMap loginLLSD, CancellationToken token, GridSession session)
         {
             try
             {
                 var (resp, data) = await Client.HttpCapsClient.PostAsync(loginUri, OSDFormat.Xml, loginLLSD, token).ConfigureAwait(false);
-                await LoginReplyLLSDHandler(resp, data, null).ConfigureAwait(false);
+                if (session != ActiveGrid) return;
+                token.ThrowIfCancellationRequested();
+                var effective = resp?.RequestMessage?.RequestUri;
+                bool sameOrigin = effective == null || effective.GetLeftPart(UriPartial.Authority) == loginUri.GetLeftPart(UriPartial.Authority);
+                await LoginReplyLLSDHandler(resp, data, null, sameOrigin ? loginUri : null, session, token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
-                // login canceled
+                if (session != ActiveGrid) return;
                 UpdateLoginStatus(LoginStatus.Failed, "Login canceled");
             }
             catch (Exception ex)
             {
+                if (session != ActiveGrid) return;
                 // Forward the exception into the reply handler so existing error handling is used
                 try
                 {
@@ -1140,7 +1149,8 @@ namespace LibreMetaverse
         /// <param name="response">Server response as <see cref="HttpResponseMessage"/></param>
         /// <param name="responseData">Payload response data</param>
         /// <param name="error">Any <see cref="Exception"/> returned from the request</param>
-        private async Task LoginReplyLLSDHandler(HttpResponseMessage? response, byte[]? responseData, Exception? error)
+        private async Task LoginReplyLLSDHandler(HttpResponseMessage? response, byte[]? responseData, Exception? error,
+            Uri? loginUri = null, GridSession? session = null, CancellationToken token = default)
         {
             if (error != null)
             {
@@ -1206,6 +1216,7 @@ namespace LibreMetaverse
                             return;
                         }
 
+                        if (session != ActiveGrid || token.IsCancellationRequested) return;
                         // Ignore next_options for now
                         CurrentContext = loginParams;
 
@@ -1213,7 +1224,12 @@ namespace LibreMetaverse
                     }
                     else if (loginSuccess)
                     {
-                        // Login succeeded
+                        // Scope discovery to this successful login, before the initial Seed request.
+                        var seed = new Uri(data.SeedCapability);
+                        if (Client.Settings.Connection.AutoDetectOpenSim && loginUri != null && session != null)
+                            await session.IdentifyAsync(loginUri, seed, token).ConfigureAwait(false);
+                        if (session != ActiveGrid || CurrentContext == null) return;
+                        token.ThrowIfCancellationRequested();
 
                         // Fire the login callback
                         if (OnLoginResponse != null)
@@ -1225,7 +1241,7 @@ namespace LibreMetaverse
                         // These parameters are stored in NetworkManager, so instead of registering
                         // another callback for them we just set the values here
                         CircuitCode = (uint)data.CircuitCode;
-                        LoginSeedCapability = new Uri(data.SeedCapability);
+                        LoginSeedCapability = seed;
 
                         UpdateLoginStatus(LoginStatus.ConnectingToSim, "Connecting to simulator...");
 

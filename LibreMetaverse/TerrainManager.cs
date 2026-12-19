@@ -39,7 +39,7 @@ namespace LibreMetaverse
         /// reference viewer): one override per terrain texture blend slot.</summary>
         public const int TerrainMaterialSlotCount = 4;
 
-        /// <summary>Opt in before login to OpenSim terrain material IDs on standard regions.</summary>
+        /// <summary>Request terrain material IDs on identified OpenSim logins. Requires Connection.AutoDetectOpenSim.</summary>
         public bool RequestPbrTerrain { get; set; }
 
         #region EventHandling

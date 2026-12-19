@@ -951,6 +951,7 @@ namespace LibreMetaverse
         /// </summary>
         public async Task ShutdownAsync(DisconnectType type, string message)
         {
+            ActiveGrid = new GridSession();
             Logger.Info($"NetworkManager shutdown initiated for {message} due to {type}", Client);
 
             // Send a CloseCircuit packet to simulators if we are initiating the disconnect

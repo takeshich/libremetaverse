@@ -24,6 +24,10 @@
  * POSSIBILITY OF SUCH DAMAGE.
  */
 
+using System;
+using System.Net;
+using System.Net.Http;
+using System.Threading.Tasks;
 using System.Reflection;
 using System.Text;
 using LibreMetaverse.Assets;
@@ -107,6 +111,221 @@ namespace LibreMetaverse.Tests
             RaiseOverrideMessage(_client, _sim, BuildPayload(42));
             Assert.That(_sim.GLTFMaterialOverrides.ContainsKey(42), Is.False);
             Assert.That(notifications, Is.EqualTo(2));
+        }
+
+        private void Receive(Packet packet, string handler)
+        {
+            var method = typeof(ObjectManager).GetMethod(handler, BindingFlags.Instance | BindingFlags.NonPublic);
+            method.Invoke(_client.Objects, new object[] { null, new PacketReceivedEventArgs(packet, _sim) });
+        }
+
+        private Primitive UpdateFaces(UUID objectId, byte[] extra)
+        {
+            // A default TE without face exceptions ends with one render UUID.
+            // The captured updates did not carry this extension.
+            var texture = new Primitive.TextureEntry(UUID.Random()).GetBytes();
+            System.Array.Resize(ref texture, texture.Length - 16);
+            var block = new ObjectUpdatePacket.ObjectDataBlock
+            {
+                ID = 42, FullID = objectId, PCode = (byte)PCode.Prim, ObjectData = new byte[60],
+                NameValue = new byte[0], TextColor = new byte[4], Text = new byte[0],
+                MediaURL = new byte[0], TextureEntry = texture, ExtraParams = extra,
+                TextureAnim = new byte[0], PSBlock = new byte[0], Data = new byte[0]
+            };
+            Receive(new ObjectUpdatePacket { ObjectData = new[] { block } }, "ObjectUpdateHandler");
+            var prim = _sim.ObjectsPrimitives[42];
+            Assert.That(prim.Textures.HasRenderMaterialIds, Is.False);
+            return prim;
+        }
+
+        private const string Local = "http://localhost:9000/";
+        private const string Info = "<gridinfo><platform>OpenSim</platform></gridinfo>";
+
+        private async Task Configure(string login, string xml = Info, bool terrain = true)
+        {
+            var handler = new FakeHttpMessageHandler();
+            handler.AddResponse(new Uri(Local + "get_grid_info"), HttpStatusCode.OK, xml);
+            using var http = new HttpClient(handler);
+            var seed = new Uri(Local + "seed");
+            var session = _client.Network.ActiveGrid = new GridSession();
+            await session.IdentifyAsync(new Uri(login), seed, default, http);
+            Assert.That(handler.CapturedRequests.Count, Is.EqualTo(login == Local ? 1 : 0));
+            _client.Terrain.RequestPbrTerrain = terrain;
+            _sim.SetSeedCaps(seed, true);
+        }
+
+        private void RegionEvidence()
+        {
+            _sim.SimVersion = "OpenSim 0.9.3.1 Nessie Dev";
+            _sim.Features.SetFeatures(new HttpResponseMessage(HttpStatusCode.OK),
+                OSDParser.SerializeLLSDXmlBytes(new OSDMap { ["OpenSimExtras"] = new OSDMap() }), null);
+        }
+
+        [Test]
+        public async Task DiscoveryAndFirstSeedAreScopedToOneLoginAndRegion()
+        {
+            Assert.That(_client.Settings.Connection.AutoDetectOpenSim, Is.False);
+            await Configure(Local);
+            var first = _sim.Caps!;
+            Assert.That(Caps.SeedCapabilities(first.RequestedVtpbr).Contains("VTPBR"), Is.True);
+            Assert.That(first.OpenSimMaterialUpdates, Is.False);
+            RegionEvidence();
+            Assert.That(first.OpenSimMaterialUpdates, Is.True);
+            _sim.SimVersion = "OpenSim 0.9.3.10";
+            Assert.That(first.OpenSimMaterialUpdates, Is.False);
+            var old = _sim.Features;
+            _sim.SetSeedCaps(new Uri(Local + "region2"), true);
+            _sim.SimVersion = "OpenSim 0.9.3.1";
+            old.SetFeatures(new HttpResponseMessage(HttpStatusCode.OK),
+                OSDParser.SerializeLLSDXmlBytes(new OSDMap { ["OpenSimExtras"] = new OSDMap() }), null);
+            Assert.That(first.OpenSimMaterialUpdates, Is.False);
+            Assert.That(_sim.Caps!.RequestedVtpbr, Is.False);
+            Assert.That(_sim.Caps.OpenSimMaterialUpdates, Is.False);
+            RegionEvidence();
+            Assert.That(_sim.Caps.OpenSimMaterialUpdates, Is.True);
+            _client.Network.ActiveGrid = new GridSession();
+            Assert.That(_sim.Caps.OpenSimMaterialUpdates, Is.False);
+            await Configure(Local, terrain: false);
+            Assert.That(_sim.Caps!.RequestedVtpbr, Is.False);
+            RegionEvidence();
+            Assert.That(_sim.Caps.OpenSimMaterialUpdates, Is.True);
+            foreach (var login in new[] { Settings.AgniLoginServer, Settings.AditiLoginServer })
+            {
+                await Configure(login);
+                RegionEvidence();
+                var caps = Caps.SeedCapabilities(_sim.Caps!.RequestedVtpbr);
+                Assert.That(caps.Contains("VTPBR"), Is.False);
+                Assert.That(caps.Contains("ModifyMaterialParams"), Is.True);
+                Assert.That(_sim.Caps.OpenSimMaterialUpdates, Is.False);
+            }
+        }
+
+        [Test]
+        public async Task FailedDiscoveryAndLateResultsCannotEnableAnotherLogin()
+        {
+            var handler = new FakeHttpMessageHandler();
+            using var http = new HttpClient(handler);
+            var seed = new Uri(Local + "seed");
+            var previous = _client.Network.ActiveGrid;
+            var current = _client.Network.ActiveGrid = new GridSession();
+            await current.IdentifyAsync(new Uri(Local), seed, default, http); // 404
+            Assert.That(current.CanUseRegionEvidence, Is.False);
+            handler.AddResponse(new Uri(Local + "get_grid_info"), HttpStatusCode.OK, Info);
+            await previous.IdentifyAsync(new Uri(Local), seed, default, http);
+            Assert.That(previous.CanUseRegionEvidence, Is.True);
+            _client.Terrain.RequestPbrTerrain = true;
+            _sim.SetSeedCaps(seed, true);
+            RegionEvidence();
+            Assert.That(_sim.Caps!.RequestedVtpbr, Is.False);
+            Assert.That(_sim.Caps.OpenSimMaterialUpdates, Is.False);
+            await current.IdentifyAsync(new Uri(Local), seed, new System.Threading.CancellationToken(true), http);
+            Assert.That(current.CanUseRegionEvidence, Is.False);
+        }
+
+        [Test]
+        public async Task ContradictoryVersionSuppressesTerrainRequest()
+        {
+            var handler = new FakeHttpMessageHandler();
+            handler.AddResponse(new Uri(Local + "get_grid_info"), HttpStatusCode.OK, Info);
+            using var http = new HttpClient(handler);
+            var seed = new Uri(Local + "seed");
+            await _client.Network.ActiveGrid.IdentifyAsync(new Uri(Local), seed, default, http);
+            _client.Terrain.RequestPbrTerrain = true;
+            _sim.SetSeedCaps(null);
+            _sim.SimVersion = "Second Life";
+            _sim.SetSeedCaps(seed);
+            Assert.That(_sim.Caps!.RequestedVtpbr, Is.False);
+            Assert.That(_sim.Caps.OpenSimMaterialUpdates, Is.False);
+        }
+
+        [TestCase("invalid")]
+        [TestCase("<gridinfo/>")]
+        [TestCase("<gridinfo><platform>Other</platform></gridinfo>")]
+        [TestCase("<gridinfo><platform>OpenSim</platform><platform>Other</platform></gridinfo>")]
+        [TestCase("<!DOCTYPE gridinfo><gridinfo><platform>OpenSim</platform></gridinfo>")]
+        public async Task UnknownGridDoesNotOptIn(string xml)
+        {
+            await Configure(Local, xml);
+            RegionEvidence();
+            Assert.That(_sim.Caps!.RequestedVtpbr, Is.False);
+            Assert.That(_sim.Caps.OpenSimMaterialUpdates, Is.False);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task OnlyOpenSimFullUpdatesClearOmittedMaterials(bool openSim)
+        {
+            await Configure(openSim ? Local : Settings.AgniLoginServer);
+            RegionEvidence();
+            var id = UUID.Random();
+            var material = UUID.Random();
+            var assigned = new byte[25];
+            new byte[] { 1,128,0,18,0,0,0,1,0 }.CopyTo(assigned,0);
+            material.ToBytes(assigned,9);
+            var expected = openSim ? UUID.Zero : material;
+            UpdateFaces(id, assigned);
+            Assert.That(UpdateFaces(id, new byte[] { 1,128,0,1,0,0,0,1 }).GetFaceMaterial(0), Is.EqualTo(material));
+            // A truncated second block invalidates the preceding empty list.
+            Assert.That(UpdateFaces(id, new byte[] { 2,128,0,1,0,0,0,0 }).GetFaceMaterial(0), Is.EqualTo(material));
+            Assert.That(UpdateFaces(id, new byte[] { 1,48,0,255,255,255,255 }).GetFaceMaterial(0), Is.EqualTo(material));
+            Assert.That(UpdateFaces(id, new byte[0]).GetFaceMaterial(0), Is.EqualTo(expected));
+            UpdateFaces(id, assigned);
+            var sculpt = new byte[24];
+            new byte[] { 1,48,0,17,0,0,0 }.CopyTo(sculpt,0);
+            id.ToBytes(sculpt,7);
+            var prim = UpdateFaces(id, sculpt);
+            Assert.That(prim.Sculpt.SculptTexture, Is.EqualTo(id));
+            Assert.That(prim.GetFaceMaterial(0), Is.EqualTo(expected));
+            Assert.That(UpdateFaces(id, assigned).GetFaceMaterial(0), Is.EqualTo(material));
+
+            // Compressed header (84), zero extra count (1), shape (23), TE length (4).
+            var texture = new Primitive.TextureEntry(UUID.Random()).GetBytes();
+            var data = new byte[112 + texture.Length - 16];
+            id.ToBytes(data,0);
+            data[16] = 42;
+            data[20] = (byte)PCode.Prim;
+            data[108] = (byte)(texture.Length - 16);
+            System.Array.Copy(texture,0,data,112,texture.Length - 16);
+            Receive(new ObjectUpdateCompressedPacket { ObjectData = new[] {
+                new ObjectUpdateCompressedPacket.ObjectDataBlock { Data = data }
+            } }, "ObjectUpdateCompressedHandler");
+            Assert.That(prim.GetFaceMaterial(0), Is.EqualTo(expected));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task TerseMovementPreservesAssignmentAndExplicitEmptyListClearsOnlyIds(bool openSim)
+        {
+            await Configure(openSim ? Local : Settings.AgniLoginServer);
+            RegionEvidence();
+            // Material fields from #333. Other object data is synthetic.
+            var id = UUID.Random();
+            var material = new UUID("02250522-bdf5-f384-920c-572db23893eb");
+            var assigned = new byte[25];
+            new byte[] { 1, 128, 0, 18, 0, 0, 0, 1, 0 }.CopyTo(assigned, 0);
+            material.ToBytes(assigned, 9);
+            var prim = UpdateFaces(id, assigned);
+            Assert.That(prim.GetFaceMaterial(0), Is.EqualTo(material));
+            RaiseOverrideMessage(_client, _sim, BuildPayload(42, (0, new OSDMap { ["mf"] = OSD.FromReal(0.25) })));
+
+            var movement = new byte[44];
+            movement[0] = 42;
+            movement[4] = 7;
+            Receive(new ImprovedTerseObjectUpdatePacket { ObjectData = new[] {
+                new ImprovedTerseObjectUpdatePacket.ObjectDataBlock { Data = movement, TextureEntry = new byte[0] }
+            } }, "ImprovedTerseObjectUpdateHandler");
+            Assert.That(prim.PrimData.State, Is.EqualTo(7));
+            Assert.That(prim.GetFaceMaterial(0), Is.EqualTo(material));
+
+            prim = UpdateFaces(id, new byte[] { 1, 128, 0, 1, 0, 0, 0, 0 });
+            Assert.That(prim.GetFaceMaterial(0), Is.EqualTo(UUID.Zero));
+            Assert.That(_sim.GLTFMaterialOverrides[42].Fields.ContainsKey(0), Is.True);
+            prim = UpdateFaces(id, assigned);
+            Assert.That(prim.GetFaceMaterial(0), Is.EqualTo(material));
+            Assert.That(prim.Textures.GetFace(0).MaterialOverride, Is.Not.Null);
+            RaiseOverrideMessage(_client, _sim, BuildPayload(42));
+            Assert.That(_sim.GLTFMaterialOverrides.ContainsKey(42), Is.False);
+            Assert.That(prim.GetFaceMaterial(0), Is.EqualTo(material));
         }
 
         [Test]

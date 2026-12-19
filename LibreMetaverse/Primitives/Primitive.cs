@@ -1311,8 +1311,14 @@ namespace LibreMetaverse
             if (!string.IsNullOrEmpty(desc)) prim.Properties.Description = desc;
         }
 
-        public int SetExtraParamsFromBytes(byte[] data, int pos)
+        public int SetExtraParamsFromBytes(byte[] data, int pos) =>
+            Math.Max(0, SetExtraParamsFromBytes(data, pos, out _));
+
+        internal int SetExtraParamsFromBytes(byte[] data, int pos, out bool hasMaterialBlock)
         {
+            hasMaterialBlock = false;
+            int materialOffset = 0;
+            uint materialLength = 0;
             int i = pos;
             int totalLength = 1;
 
@@ -1323,14 +1329,21 @@ namespace LibreMetaverse
 
             for (int k = 0; k < extraParamCount; k++)
             {
+                if (data.Length - i < 6) return -1;
                 ExtraParamType type = (ExtraParamType)Utils.BytesToUInt16(data, i);
                 i += 2;
 
                 uint paramLength = Utils.BytesToUInt(data, i);
                 i += 4;
 
+                if (paramLength > data.Length - i) return -1;
                 if (type == ExtraParamType.RenderMaterial)
-                    ReadMaterialFaces(data, i, paramLength);
+                {
+                    if (hasMaterialBlock) return -1;
+                    hasMaterialBlock = true;
+                    materialOffset = i;
+                    materialLength = paramLength;
+                }
                 else if (type == ExtraParamType.Flexible)
                     Flexible = new FlexibleData(data, i);
                 else if (type == ExtraParamType.Light)
@@ -1348,6 +1361,8 @@ namespace LibreMetaverse
                 totalLength += (int)paramLength + 6;
             }
 
+            // Defer even an explicit empty list until all declared blocks fit.
+            if (hasMaterialBlock) ReadMaterialFaces(data, materialOffset, materialLength);
             return totalLength;
         }
 

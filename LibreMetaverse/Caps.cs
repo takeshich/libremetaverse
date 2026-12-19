@@ -85,8 +85,22 @@ namespace LibreMetaverse
             Simulator = simulator;
             _SeedCapsURI = seedcaps;
 
-            _ = MakeSeedRequestAsync();
+            _session = simulator.Client.Network.ActiveGrid;
+            _features = simulator.Features;
+            RequestedVtpbr = _session.TakeInitialSeed(seedcaps) && simulator.Client.Terrain.RequestPbrTerrain
+                && (string.IsNullOrEmpty(simulator.SimVersion) || GridSession.SupportedVersion(simulator.SimVersion));
         }
+
+        private readonly GridSession _session;
+        private readonly SimulatorFeatures _features;
+        /// <summary>Whether this seed requests OpenSim terrain PBR. No capability URI is expected.</summary>
+        public bool RequestedVtpbr { get; }
+        internal void Start() => _ = MakeSeedRequestAsync();
+
+        internal bool OpenSimMaterialUpdates =>
+            _session.CanUseRegionEvidence && _session == Simulator.Client.Network.ActiveGrid &&
+            Simulator.Caps == this && ReferenceEquals(Simulator.Client.Network.CurrentSim, Simulator) &&
+            GridSession.SupportedVersion(Simulator.SimVersion) && _features.Get("OpenSimExtras") is OSDMap;
 
         public void Disconnect(bool immediate)
         {
@@ -265,24 +279,29 @@ namespace LibreMetaverse
             "InventoryAPIv3",
             "LibraryAPIv3"
         };
+        internal static OSDArray SeedCapabilities(bool requestedVtpbr)
+        {
+            if (!requestedVtpbr) return AllCapabilities;
+            var requested = (OSDArray)AllCapabilities.Copy();
+            requested.Add("VTPBR");
+            return requested;
+        }
+
         private async Task MakeSeedRequestAsync()
         {
             if (Simulator == null || !Simulator.Client.Network.Connected) { return; }
 
             try
             {
-                var requested = AllCapabilities;
-                if (Simulator.Client.Terrain.RequestPbrTerrain)
-                {
-                    requested = (OSDArray)AllCapabilities.Copy();
-                    requested.Add("VTPBR");
-                }
+                var requested = SeedCapabilities(RequestedVtpbr);
                 var (response, data) = await Simulator.Client.HttpCapsClient.PostAsync(_SeedCapsURI, OSDFormat.Xml, requested, _HttpCts.Token);
-                SeedRequestCompleteHandler(response, data, null);
+                if (Simulator.Caps == this && Simulator.Client.Network.ActiveGrid == _session)
+                    SeedRequestCompleteHandler(response, data, null);
             }
             catch (Exception ex)
             {
-                SeedRequestCompleteHandler(null, null, ex);
+                if (Simulator.Caps == this && Simulator.Client.Network.ActiveGrid == _session && !_HttpCts.IsCancellationRequested)
+                    SeedRequestCompleteHandler(null, null, ex);
             }
         }
 
@@ -335,7 +354,7 @@ namespace LibreMetaverse
                     if (_Caps.TryGetValue("SimulatorFeatures", out var simFeaturesCap))
                     {
                         Logger.Trace($"Retrieving Simulator Features for {Simulator}", Simulator.Client);
-                        Simulator.Features = new SimulatorFeatures(Simulator);
+                        // Each seed owns its feature map, including during delayed responses.
                         _ = FetchSimulatorFeaturesAsync(simFeaturesCap);
                     }
 
@@ -354,11 +373,11 @@ namespace LibreMetaverse
             try
             {
                 var (response, data) = await Simulator.Client.HttpCapsClient.GetAsync(cap, _HttpCts.Token);
-                Simulator.Features.SetFeatures(response, data, null);
+                _features.SetFeatures(response, data, null);
             }
             catch (Exception ex)
             {
-                Simulator.Features.SetFeatures(null, null, ex);
+                _features.SetFeatures(null, null, ex);
             }
         }
 
