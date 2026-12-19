@@ -35,7 +35,7 @@ namespace LibreMetaverse
     /// </summary>
     public class SimulatorFeatures
     {
-        private OSDMap _featureMap = new OSDMap();
+        private volatile OSDMap _featureMap = new OSDMap();
         private readonly Simulator _simulator;
         
         internal SimulatorFeatures(Simulator simulator)
