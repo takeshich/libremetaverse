@@ -348,9 +348,9 @@ namespace LibreMetaverse
                         prim.TextureAnim = new Primitive.TextureAnimation(block.TextureAnim, 0);
                         prim.ParticleSys = new Primitive.ParticleSystem(block.PSBlock, 0);
                         var previousMaterials = prim.MaterialSnapshot;
-                        int length = prim.SetExtraParamsFromBytes(block.ExtraParams, 0, out bool hasMaterialBlock);
-                        prim.FinishMaterialUpdate(previousMaterials, hasMaterialBlock,
-                            Client.Settings.Connection.IsOpenSim && length == block.ExtraParams.Length);
+                        prim.SetExtraParamsFromBytes(block.ExtraParams, 0);
+                        if (ReferenceEquals(previousMaterials, prim.MaterialSnapshot))
+                            prim.ReadMaterialFaces(prim.Textures);
 
                         // PCode-specific data
                         switch (pcode)
@@ -825,7 +825,7 @@ namespace LibreMetaverse
 
                     // Extra parameters
                     var previousMaterials = prim.MaterialSnapshot;
-                    i += prim.SetExtraParamsFromBytes(block.Data, i, out bool hasMaterialBlock);
+                    i += prim.SetExtraParamsFromBytes(block.Data, i);
 
                     //Sound data
                     if ((flags & CompressedFlags.HasSound) != 0)
@@ -897,7 +897,8 @@ namespace LibreMetaverse
                     var textureEntryLength = (int)Utils.BytesToUInt(block.Data, i);
                     i += 4;
                     prim.Textures = new Primitive.TextureEntry(block.Data, i, textureEntryLength);
-                    prim.FinishMaterialUpdate(previousMaterials, hasMaterialBlock, Client.Settings.Connection.IsOpenSim);
+                    if (ReferenceEquals(previousMaterials, prim.MaterialSnapshot))
+                        prim.ReadMaterialFaces(prim.Textures);
                     ApplyCachedGLTFMaterialOverride(simulator, prim);
                     i += textureEntryLength;
 
