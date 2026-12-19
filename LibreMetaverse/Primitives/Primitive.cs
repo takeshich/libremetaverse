@@ -1095,6 +1095,7 @@ namespace LibreMetaverse
                 NameValues = Array.Empty<NameValue>();
             PrimData = prim.PrimData != null ? new ConstructionData(prim.PrimData) : new ConstructionData();
             Properties = prim.Properties;
+            faceMaterials = prim.faceMaterials;
             Textures = prim.Textures != null ? new TextureEntry(prim.Textures) : null;
             TextureAnim = prim.TextureAnim;
             ParticleSys = prim.ParticleSys;
@@ -1328,7 +1329,9 @@ namespace LibreMetaverse
                 uint paramLength = Utils.BytesToUInt(data, i);
                 i += 4;
 
-                if (type == ExtraParamType.Flexible)
+                if (type == ExtraParamType.RenderMaterial)
+                    ReadMaterialFaces(data, i, paramLength);
+                else if (type == ExtraParamType.Flexible)
                     Flexible = new FlexibleData(data, i);
                 else if (type == ExtraParamType.Light)
                     Light = new LightData(data, i);

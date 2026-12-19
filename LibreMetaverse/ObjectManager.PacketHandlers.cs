@@ -316,7 +316,7 @@ namespace LibreMetaverse
 
                         prim.NameValues = nameValues;
                         prim.LocalID = block.ID;
-                        prim.ID = block.FullID;
+                        prim.AssignObjectId(block.FullID);
                         prim.ParentID = block.ParentID;
                         prim.RegionHandle = update.RegionData.RegionHandle;
                         prim.Scale = block.Scale;
@@ -347,7 +347,10 @@ namespace LibreMetaverse
 
                         prim.TextureAnim = new Primitive.TextureAnimation(block.TextureAnim, 0);
                         prim.ParticleSys = new Primitive.ParticleSystem(block.PSBlock, 0);
+                        var previousMaterials = prim.MaterialSnapshot;
                         prim.SetExtraParamsFromBytes(block.ExtraParams, 0);
+                        if (ReferenceEquals(previousMaterials, prim.MaterialSnapshot))
+                            prim.ReadMaterialFaces(prim.Textures);
 
                         // PCode-specific data
                         switch (pcode)
@@ -652,6 +655,7 @@ namespace LibreMetaverse
                         if (update.Textures is not null)
                         {
                             obj.Textures = update.Textures;
+                            obj.ReadMaterialFaces(obj.Textures);
                             ApplyCachedGLTFMaterialOverride(simulator, obj);
                         }
                     }
@@ -711,7 +715,7 @@ namespace LibreMetaverse
                     var prim = GetPrimitive(simulator, LocalID, FullID);
 
                     prim.LocalID = LocalID;
-                    prim.ID = FullID;
+                    prim.AssignObjectId(FullID);
                     prim.Flags = (PrimFlags)block.UpdateFlags;
                     prim.PrimData.PCode = pcode;
 
@@ -820,6 +824,7 @@ namespace LibreMetaverse
                     }
 
                     // Extra parameters
+                    var previousMaterials = prim.MaterialSnapshot;
                     i += prim.SetExtraParamsFromBytes(block.Data, i);
 
                     //Sound data
@@ -892,6 +897,8 @@ namespace LibreMetaverse
                     var textureEntryLength = (int)Utils.BytesToUInt(block.Data, i);
                     i += 4;
                     prim.Textures = new Primitive.TextureEntry(block.Data, i, textureEntryLength);
+                    if (ReferenceEquals(previousMaterials, prim.MaterialSnapshot))
+                        prim.ReadMaterialFaces(prim.Textures);
                     ApplyCachedGLTFMaterialOverride(simulator, prim);
                     i += textureEntryLength;
 

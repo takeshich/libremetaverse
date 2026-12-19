@@ -59,6 +59,9 @@ namespace LibreMetaverse
         /// </summary>
         public IReadOnlyDictionary<int, AssetMaterial> FaceOverrides { get; }
 
+        public IReadOnlyDictionary<int, FaceMaterialOverride> Fields { get; internal set; }
+            = new Dictionary<int, FaceMaterialOverride>();
+
         public GLTFMaterialOverrideCacheEntry(uint localID, UUID objectID, ulong regionHandle,
             IReadOnlyDictionary<int, AssetMaterial> faceOverrides)
         {
@@ -144,32 +147,39 @@ namespace LibreMetaverse
             simulator.ObjectsPrimitives.TryGetValue(localId, out Primitive? prim);
             simulator.GLTFMaterialOverrides.TryGetValue(localId, out var previous);
 
-            // An empty/absent "te" array means all overrides were removed from this object.
-            if (!(data["te"] is OSDArray tes) || tes.Count == 0)
+            // Only a present, empty list clears all overrides.
+            if (!(data["te"] is OSDArray tes)) return;
+            if (tes.Count == 0)
             {
                 simulator.GLTFMaterialOverrides.TryRemove(localId, out _);
                 if (previous != null && prim?.Textures != null)
                 {
                     ClearFaceOverrides(prim.Textures, previous.FaceOverrides.Keys);
                 }
+                OnGLTFMaterialOverrideReceived(new GLTFMaterialOverrideEventArgs(simulator,
+                    new GLTFMaterialOverrideCacheEntry(localId, prim?.ID ?? UUID.Zero, simulator.Handle,
+                        new Dictionary<int, AssetMaterial>())));
                 return;
             }
 
             var od = data["od"] as OSDArray;
+            var fields = new Dictionary<int, FaceMaterialOverride>();
             var faceOverrides = new Dictionary<int, AssetMaterial>();
             var count = Math.Min(tes.Count, Primitive.TextureEntry.MAX_FACES);
             for (var i = 0; i < count; i++)
             {
+                if (tes[i].Type != OSDType.Integer) return;
                 var face = tes[i].AsInteger();
                 if (face < 0 || face >= Primitive.TextureEntry.MAX_FACES) { continue; }
 
                 var mat = (od != null && i < od.Count && od[i] is OSDMap overrideMap)
                     ? AssetMaterial.FromOverrideOsd(overrideMap)
                     : new AssetMaterial();
+                fields[face] = new FaceMaterialOverride(od != null && i < od.Count && od[i] is OSDMap raw ? raw : new OSDMap());
                 faceOverrides[face] = mat;
             }
 
-            var entry = new GLTFMaterialOverrideCacheEntry(localId, prim?.ID ?? UUID.Zero, simulator.Handle, faceOverrides);
+            var entry = new GLTFMaterialOverrideCacheEntry(localId, prim?.ID ?? UUID.Zero, simulator.Handle, faceOverrides) { Fields = fields };
             simulator.GLTFMaterialOverrides[localId] = entry;
 
             if (prim != null)
@@ -194,6 +204,7 @@ namespace LibreMetaverse
         {
             if (simulator.GLTFMaterialOverrides.TryGetValue(prim.LocalID, out var cachedOverride))
             {
+                if (cachedOverride.ObjectID != UUID.Zero && cachedOverride.ObjectID != prim.ID) return;
                 if (cachedOverride.ObjectID == UUID.Zero) { cachedOverride.ObjectID = prim.ID; }
                 ApplyFaceOverrides(prim, cachedOverride);
             }
