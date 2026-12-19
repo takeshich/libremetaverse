@@ -452,6 +452,26 @@ namespace LibreMetaverse.Tests
         }
 
         [Test]
+        public void Geometry_ReportsCompleteChannelsPerOriginalFace()
+        {
+            var complete = SubMesh();
+            complete["Normal"] = OSD.FromBinary(new byte[18]);
+            complete["TexCoord0"] = OSD.FromBinary(new byte[12]);
+            complete["TexCoord0Domain"] = Domain(0, 1);
+            var partial = SubMesh();
+            partial["Normal"] = OSD.FromBinary(new byte[12]);
+            partial["TexCoord0"] = OSD.FromBinary(new byte[8]);
+            partial["TexCoord0Domain"] = Domain(0, 1);
+            var faces = new OSDArray { SubMesh(), new OSDMap { ["NoGeometry"] = true }, complete, partial };
+            Assert.That(TryDecodeGeometry(faces, out var mesh), Is.True);
+            const FaceMask channels = FaceMask.HasVertexNormals | FaceMask.HasTexCoord0;
+            Assert.That(mesh.Faces[0].Mask & channels, Is.EqualTo((FaceMask)0));
+            Assert.That(mesh.Faces[1].ID, Is.EqualTo(2));
+            Assert.That(mesh.Faces[1].Mask & channels, Is.EqualTo(channels));
+            Assert.That(mesh.Faces[2].Mask & channels, Is.EqualTo((FaceMask)0));
+        }
+
+        [Test]
         public void Geometry_ValidSubMesh_Decodes()
         {
             Assert.That(TryDecodeGeometry(new OSDArray { SubMesh() }, out var mesh), Is.True);
