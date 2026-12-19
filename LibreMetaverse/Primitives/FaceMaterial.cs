@@ -7,7 +7,6 @@ namespace LibreMetaverse
     {
         // Immutable snapshots. A missing extension is not an explicit zero UUID.
         private volatile UUID[]? faceMaterials;
-        private static readonly UUID[] ClearedFaces = new UUID[TextureEntry.MAX_FACES];
         internal object? MaterialSnapshot => faceMaterials;
         internal void AssignObjectId(UUID id)
         {
@@ -19,17 +18,6 @@ namespace LibreMetaverse
         {
             var snapshot = faceMaterials;
             return snapshot != null && (uint)face < snapshot.Length ? snapshot[face] : (UUID?)null;
-        }
-
-        // Only OpenSim full updates serialize the current set with empty lists omitted.
-        // A present but invalid material block is not evidence of removal.
-        internal void FinishMaterialUpdate(object? previous, bool hasMaterialBlock, bool openSimFull)
-        {
-            if (!ReferenceEquals(previous, faceMaterials)) return;
-            if (Textures?.HasRenderMaterialIds == true)
-                ReadMaterialFaces(Textures);
-            else if (openSimFull && !hasMaterialBlock && previous != null)
-                faceMaterials = ClearedFaces;
         }
 
         internal void ReadMaterialFaces(TextureEntry? entry)
