@@ -1178,7 +1178,8 @@ namespace LibreMetaverse
 
         private void SetCurrentSim(Simulator simulator, Uri? seedcaps)
         {
-            if (simulator == CurrentSim) 
+            // A new login can reuse the endpoint of the disconnected simulator.
+            if (ReferenceEquals(simulator, CurrentSim))
                 return;
 
             Simulator? oldSim = CurrentSim;
@@ -1186,10 +1187,10 @@ namespace LibreMetaverse
             try { CurrentSim = simulator; }
             finally { _simulatorsLock.ExitWriteLock(); }
 
-            simulator.SetSeedCaps(seedcaps, oldSim != simulator);
+            simulator.SetSeedCaps(seedcaps, true);
 
             // If the current simulator changed fire the callback
-            if (m_SimChanged != null && simulator != oldSim)
+            if (m_SimChanged != null)
             {
                 OnSimChanged(new SimChangedEventArgs(oldSim));
             }
