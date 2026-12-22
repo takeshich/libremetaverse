@@ -1019,6 +1019,7 @@ namespace LibreMetaverse
             LookAt = reply.LookAt;
             Benefits = reply.AccountLevelBenefits ?? new AccountLevelBenefits(new Hashtable());
 
+            ActiveGestures.Clear();
             if (reply.Gestures != null)
             {
                 foreach (var gesture in reply.Gestures)

@@ -242,6 +242,8 @@ namespace LibreMetaverse
             public const string UiConfig = "ui-config";
             public const string MaxAgentGroups = "max-agent-groups";
             public const string InitialOutfit = "initial-outfit";
+            public const string Gestures = "gestures";
+            public const string AssetId = "asset_id";
             public const string ItemId = "item_id";
 
             public static class HomeInfo
@@ -376,6 +378,10 @@ namespace LibreMetaverse
                 Logger.Warn("Login server returned (some) invalid data while parsing basic fields", e);
                 diagnostics?.Add(ParseMessageLevel.Warning, "Login server returned (some) invalid data while parsing basic fields", e);
             }
+
+            target.Gestures = new Dictionary<UUID, UUID>();
+            if (target.Success)
+                target.ParseGestures(adapter);
 
             if (earlyReturnIfNotSuccess && !target.Success) return;
 
@@ -650,6 +656,26 @@ namespace LibreMetaverse
 
                     BuddyList = buddies.ToArray();
                 }
+            }
+        }
+
+        private void ParseGestures(ReplyAdapter adapter)
+        {
+            void Add(UUID item, UUID asset)
+            {
+                if (item != UUID.Zero && asset != UUID.Zero)
+                    Gestures[item] = asset;
+            }
+
+            if (adapter.GetOSDArray(Keys.Gestures) is OSDArray entries)
+            {
+                foreach (var entry in entries.OfType<OSDMap>())
+                    Add(ParseUUID(Keys.ItemId, entry), ParseUUID(Keys.AssetId, entry));
+            }
+            else if (adapter.GetArrayList(Keys.Gestures) is ArrayList list)
+            {
+                foreach (var entry in list.OfType<Hashtable>())
+                    Add(ParseUUID(Keys.ItemId, entry), ParseUUID(Keys.AssetId, entry));
             }
         }
 
