@@ -35,6 +35,34 @@ namespace LibreMetaverse.Assets
     /// </summary>
     public class AssetMesh : Asset
     {
+        /// <summary>Read a single compressed block without decoding unrelated levels or changing MeshData.</summary>
+        public bool TryReadPart(string name, out OSDMap header, out OSD? value)
+        {
+            header = new OSDMap();
+            value = null;
+            try
+            {
+                using var stream = new MemoryStream(AssetData, false);
+                header = (OSDMap)OSDParser.DeserializeLLSDBinary(stream);
+                if (!(header[name] is OSDMap info) || info["offset"].Type != OSDType.Integer ||
+                    info["size"].Type != OSDType.Integer) return false;
+                int offset = info["offset"].AsInteger(), size = info["size"].AsInteger();
+                if (offset < 0 || size <= 0 || size > 134217728 ||
+                    stream.Position + offset + size > stream.Length) return false;
+
+                var part = new byte[size];
+                Buffer.BlockCopy(AssetData, (int)stream.Position + offset, part, 0, size);
+                int budget = MaxDecodedElements;
+                value = Helpers.DecompressOSD(part, (int)Math.Min(MaxInflatedPartBytes, MaxInflatedAssetBytes),
+                    out _, ref budget);
+                return true;
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                return false;
+            }
+        }
+
         /// <summary>Override the base classes AssetType</summary>
         public override AssetType AssetType => AssetType.Mesh;
 
