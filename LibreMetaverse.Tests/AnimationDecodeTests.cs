@@ -63,6 +63,20 @@ namespace LibreMetaverse.Tests
             Assert.That(anim.joints[1].positionkeys.Length, Is.EqualTo(1));
         }
 
+        [Test]
+        public void PositionKeysCanUseClipTimeAndMetresWithAConstantLoopPoint()
+        {
+            var data = Animation(1, bw => Joint(bw, "mPelvis", 1, 2));
+            BitConverter.GetBytes(1f).CopyTo(data, 13); // loop starts and ends at 1 s
+            var legacy = new BinBVHAnimationReader(data);
+            var clip = new BinBVHAnimationReader(data, useAssetPositionKeys: true);
+            Assert.That(legacy.joints[0].positionkeys[0].time, Is.EqualTo(1f));
+            Assert.That(clip.joints[0].positionkeys[0].time, Is.Zero);
+            Assert.That(clip.joints[0].positionkeys[1].time, Is.EqualTo(1000f / 65535).Within(1e-6f));
+            Assert.That(clip.joints[0].positionkeys[0].key_element.Z, Is.EqualTo(-5f + 6000f / 65535).Within(1e-6f));
+            Assert.That(clip.joints[0].rotationkeys[0].key_element, Is.EqualTo(legacy.joints[0].rotationkeys[0].key_element));
+        }
+
         [TestCase(uint.MaxValue)]
         [TestCase(2147483647u)]
         [TestCase(1000000u)]
