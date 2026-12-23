@@ -377,6 +377,34 @@ namespace LibreMetaverse
         public async Task<List<InventoryBase>> RequestFolderContentsAsync(List<InventoryFolder> batch, Uri capabilityUri,
             bool fetchFolders, bool fetchItems, InventorySortOrder order, CancellationToken cancellationToken = default)
         {
+            return await FetchContentsAsync(batch, capabilityUri, fetchFolders, fetchItems, order,
+                cancellationToken, null).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Fetch both kinds of direct children and the server's original count and version.
+        /// A null result means the response could not be verified, including partial responses.
+        /// Does not infer completeness from the mutable Store or from concurrent folder events.
+        /// </summary>
+        public async Task<FolderContentsResult?> RequestCompleteFolderAsync(UUID folderID, UUID ownerID,
+            InventorySortOrder order, CancellationToken cancellationToken = default)
+        {
+            var uri = GetCapabilityURI(ownerID == Client.Self.AgentID ? "FetchInventoryDescendents2" : "FetchLibDescendents2");
+            var store = _Store;
+            if (uri == null || store == null || folderID == UUID.Zero || ownerID == UUID.Zero) return null;
+            var request = new InventoryFolder(folderID) { OwnerID = ownerID };
+            FolderContentsResult? result = null;
+            await FetchContentsAsync(new List<InventoryFolder> { request }, uri, true, true, order,
+                cancellationToken, response => result = response).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return ReferenceEquals(store, _Store) ? result : null;
+        }
+
+        private async Task<List<InventoryBase>> FetchContentsAsync(List<InventoryFolder> batch, Uri capabilityUri,
+            bool fetchFolders, bool fetchItems, InventorySortOrder order, CancellationToken cancellationToken,
+            Action<FolderContentsResult>? complete)
+        {
+            var initialStore = _Store;
             List <InventoryBase> ret = new List<InventoryBase>();
             try
             {
@@ -401,9 +429,12 @@ namespace LibreMetaverse
                     foreach (var fetchedFolderNr in fetchedFolders)
                     {
                         var res = (OSDMap)fetchedFolderNr;
+                        if (complete != null && (fetchedFolders.Count != 1 || !ReferenceEquals(initialStore, _Store)
+                            || cancellationToken.IsCancellationRequested || !FolderContentsResult.Matches(batch[0], res)))
+                            return new List<InventoryBase>();
                         InventoryFolder fetchedFolder;
 
-                        var store = _Store;
+                        var store = complete == null ? _Store : initialStore;
                         if (store != null && store.TryGetValue(res["folder_id"], out var invFolder) && invFolder is InventoryFolder folderCast)
                         {
                             fetchedFolder = folderCast;
@@ -412,11 +443,11 @@ namespace LibreMetaverse
                         {
                             fetchedFolder = new InventoryFolder(res["folder_id"]);
                             // Update store under write lock to avoid races
-                            if (_Store != null)
+                            if (store != null)
                             {
                                 using (var writeLock = _storeLock.WriteLock())
                                 {
-                                    _Store[fetchedFolder.UUID] = fetchedFolder;
+                                    store[fetchedFolder.UUID] = fetchedFolder;
                                 }
                             }
                             else
@@ -427,7 +458,7 @@ namespace LibreMetaverse
                         fetchedFolder.DescendentCount = res["descendents"];
                         fetchedFolder.Version = res["version"];
                         fetchedFolder.OwnerID = res["owner_id"];
-                        if (_Store != null && _Store.TryGetNodeFor(fetchedFolder.UUID, out var fetchedNode))
+                        if (store != null && store.TryGetNodeFor(fetchedFolder.UUID, out var fetchedNode))
                         {
                             fetchedNode!.NeedsUpdate = false;
                         }
@@ -445,8 +476,8 @@ namespace LibreMetaverse
                                     UUID folderID = descFolder.TryGetValue("category_id", out var category_id)
                                         ? category_id : descFolder["folder_id"];
 
-                                    if (!(_Store != null
-                                          && _Store.TryGetValue(folderID, out var existing)
+                                    if (!(store != null
+                                          && store.TryGetValue(folderID, out var existing)
                                           && existing is InventoryFolder existingFolder))
                                     {
                                         folder = new InventoryFolder(folderID)
@@ -454,11 +485,11 @@ namespace LibreMetaverse
                                             ParentUUID = descFolder["parent_id"],
                                         };
                                         // Update store under write lock to avoid races
-                                        if (_Store != null)
+                                        if (store != null)
                                         {
                                             using (var writeLock = _storeLock.WriteLock())
                                             {
-                                                _Store[folderID] = folder;
+                                                store[folderID] = folder;
                                             }
                                         }
                                         else
@@ -486,11 +517,11 @@ namespace LibreMetaverse
                                 foreach (var it in arr)
                                 {
                                     var item = InventoryItem.FromOSD(it);
-                                    if (_Store != null)
+                                    if (store != null)
                                     {
                                         using (var writeLock = _storeLock.WriteLock())
                                         {
-                                            _Store[item.UUID] = item;
+                                            store[item.UUID] = item;
                                         }
                                     }
                                     else
@@ -501,7 +532,14 @@ namespace LibreMetaverse
                                 }
                             }
                         }
+                        if (complete != null && !ReferenceEquals(initialStore, _Store)) return ret;
                         OnFolderUpdated(new FolderUpdatedEventArgs(res["folder_id"], true));
+                        if (complete != null)
+                        {
+                            ret.RemoveAll(entry => entry.ParentUUID != batch[0].UUID);
+                            if (ret.Count != res["descendents"].AsInteger()) return ret;
+                            complete(new FolderContentsResult(res, ret));
+                        }
                     }
                 }
             }
