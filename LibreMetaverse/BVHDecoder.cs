@@ -112,7 +112,13 @@ namespace LibreMetaverse
         /// Searialize an animation asset into it's joints/keyframes/meta data
         /// </summary>
         /// <param name="animationdata"></param>
-        public BinBVHAnimationReader(byte[] animationdata)
+        public BinBVHAnimationReader(byte[] animationdata) : this(animationdata, false) { }
+
+        /// <summary>Decode a binary animation. When useAssetPositionKeys is true,
+        /// position components span -5 to +5 metres and their timestamps span
+        /// the clip, including the lead-in before the loop. Rotation decoding
+        /// and the original constructor retain their existing behaviour.</summary>
+        public BinBVHAnimationReader(byte[] animationdata, bool useAssetPositionKeys)
         {
             int i = 0;
             if (!BitConverter.IsLittleEndian)
@@ -165,7 +171,7 @@ namespace LibreMetaverse
             // Joints are variable length blocks of binary data consisting of joint data and keyframes
             for (int iter = 0; iter < JointCount; iter++)
             {
-                binBVHJoint joint = readJoint(animationdata, ref i);
+                binBVHJoint joint = ReadJoint(animationdata, ref i, useAssetPositionKeys);
                 joints[iter] = joint;
             }
         }
@@ -232,7 +238,9 @@ namespace LibreMetaverse
         /// <param name="data">animation asset byte array</param>
         /// <param name="i">Byte Offset of the start of the joint</param>
         /// <returns>The Joint data serialized into the binBVHJoint structure</returns>
-        public binBVHJoint readJoint(byte[] data, ref int i)
+        public binBVHJoint readJoint(byte[] data, ref int i) => ReadJoint(data, ref i, false);
+
+        private binBVHJoint ReadJoint(byte[] data, ref int i, bool useAssetPositionKeys)
         {
             binBVHJoint pJoint = new binBVHJoint();
 
@@ -305,7 +313,10 @@ namespace LibreMetaverse
             }
 
             // Read in position keyframes
-            var positions = readKeys(data, ref i, positionkeys, -0.5f, 1.5f);
+            // https://wiki.secondlife.com/wiki/Internal_Animation_Format#Joint_Position_Keys
+            var positions = useAssetPositionKeys
+                ? ReadKeys(data, ref i, positionkeys, -5f, 5f, 0f, Length)
+                : readKeys(data, ref i, positionkeys, -0.5f, 1.5f);
 
             pJoint.rotationkeys = rotations;
             pJoint.positionkeys = positions;
@@ -324,6 +335,9 @@ namespace LibreMetaverse
         /// <param name="max">Scaling Max to pass to the Uint16ToFloat method</param>
         /// <returns></returns>
         public binBVHJointKey[] readKeys(byte[] data, ref int i, int keycount, float min, float max)
+            => ReadKeys(data, ref i, keycount, min, max, InPoint, OutPoint);
+
+        private binBVHJointKey[] ReadKeys(byte[] data, ref int i, int keycount, float min, float max, float start, float end)
         {
             float x;
             float y;
@@ -354,14 +368,14 @@ namespace LibreMetaverse
                 binBVHJointKey pJKey = new binBVHJointKey();
                 if (!BitConverter.IsLittleEndian)
                 {
-                    pJKey.time = Utils.UInt16ToFloat(EndianSwap(data, i, 2), 0, InPoint, OutPoint); i += 2;
+                    pJKey.time = Utils.UInt16ToFloat(EndianSwap(data, i, 2), 0, start, end); i += 2;
                     x = Utils.UInt16ToFloat(EndianSwap(data, i, 2), 0, min, max); i += 2;
                     y = Utils.UInt16ToFloat(EndianSwap(data, i, 2), 0, min, max); i += 2;
                     z = Utils.UInt16ToFloat(EndianSwap(data, i, 2), 0, min, max); i += 2;
                 }
                 else
                 {
-                    pJKey.time = Utils.UInt16ToFloat(data, i, InPoint, OutPoint); i += 2;
+                    pJKey.time = Utils.UInt16ToFloat(data, i, start, end); i += 2;
                     x = Utils.UInt16ToFloat(data, i, min, max); i += 2;
                     y = Utils.UInt16ToFloat(data, i, min, max); i += 2;
                     z = Utils.UInt16ToFloat(data, i, min, max); i += 2;
