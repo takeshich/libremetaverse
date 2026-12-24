@@ -10,6 +10,20 @@ namespace LibreMetaverse.Tests
     [TestFixture]
     public class AnimationDecodeTests
     {
+        [Test]
+        public void AnimationDataChecksTheEntireRecord()
+        {
+            var bytes = Animation(1, writer => { Joint(writer, "mHead", 1, 2); writer.Write(0); });
+            var data = new Assets.AnimationData(bytes);
+            Assert.That(data.Tracks[0].Positions[1].Time, Is.EqualTo(1000f / 65535).Within(1e-6));
+            for (int length = 0; length < bytes.Length; length++)
+            {
+                var prefix = new byte[length];
+                Array.Copy(bytes, prefix, length);
+                Assert.Throws<InvalidDataException>(() => new Assets.AnimationData(prefix));
+            }
+        }
+
         private static byte[] Animation(uint jointCount, Action<BinaryWriter> joints = null)
         {
             using (var ms = new MemoryStream())
