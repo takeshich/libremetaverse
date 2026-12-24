@@ -164,6 +164,15 @@ namespace LibreMetaverse
         /// </summary> 
         public partial class AgentMovement
         {
+            /// <summary>Raised after a periodic or manual movement update is submitted to the network.
+            /// Treat the packet as read-only. This is not an acknowledgement from the simulator.</summary>
+            public event Action<AgentUpdatePacket>? UpdateSubmitted;
+
+            /// <summary>Temporarily suspend standard AgentUpdate submissions, including
+            /// the timer, during transitions. Explicit SendManualUpdate calls are unaffected.</summary>
+            public bool SuspendUpdates { get => suspendUpdates; set => suspendUpdates = value; }
+            private volatile bool suspendUpdates;
+
             #region Properties
 
             /// <summary>Move agent positive along the X axis</summary>
@@ -563,6 +572,7 @@ namespace LibreMetaverse
             /// <param name="simulator">Simulator to send the update to</param>
             public void SendUpdate(bool reliable, Simulator simulator)
             {
+                if (SuspendUpdates) return;
                 // Since version 1.40.4 of the Linden simulator, sending this update
                 // causes corruption of the agent position in the simulator
                 if (simulator != null && !simulator.AgentMovementComplete)
@@ -623,6 +633,7 @@ namespace LibreMetaverse
                     update.AgentData.Flags = (byte)Flags;
 
                     Client.Network.SendPacket(update, simulator);
+                    UpdateSubmitted?.Invoke(update);
                     
                     // Check for crossing predictions when agent is moving
                     if (Client.Settings.Agent.MultipleSims && Client.Self.velocity != Vector3.Zero)
@@ -687,6 +698,7 @@ namespace LibreMetaverse
                 update.Header.Reliable = reliable;
 
                 Client.Network.SendPacket(update);
+                UpdateSubmitted?.Invoke(update);
             }
 
             private bool GetControlFlag(ControlFlags flag)
