@@ -450,6 +450,7 @@ namespace LibreMetaverse
                 finished = true;
 
                 Logger.DebugLog($"TeleportFinish received, Flags: {flags}", Client);
+                TeleportFinishReceived?.Invoke();
 
                 // Connect to the new sim
                 var currentSim = Client?.Network?.CurrentSim;
@@ -950,6 +951,10 @@ namespace LibreMetaverse
             TeleportHandler(this, new PacketReceivedEventArgs(failedPacket, resolvedSim));
         }
 
+        /// <summary>Raised on receipt of TeleportFinish before connecting to the destination.
+        /// Handlers should enqueue work and return immediately.</summary>
+        public event System.Action? TeleportFinishReceived;
+
         /// <summary>
         /// Process TeleportFinish from Event Queue
         /// </summary>
@@ -967,6 +972,7 @@ namespace LibreMetaverse
             TeleportFlags flags = msg.Flags;
 
             Logger.DebugLog($"TeleportFinish received, Flags: {flags}", Client);
+            TeleportFinishReceived?.Invoke();
 
             // Connect to the new sim
             var currentSim = Client?.Network?.CurrentSim;

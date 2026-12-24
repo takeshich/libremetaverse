@@ -168,6 +168,11 @@ namespace LibreMetaverse
             /// Treat the packet as read-only. This is not an acknowledgement from the simulator.</summary>
             public event Action<AgentUpdatePacket>? UpdateSubmitted;
 
+            /// <summary>Temporarily suspend standard AgentUpdate submissions, including
+            /// the timer, during transitions. Explicit SendManualUpdate calls are unaffected.</summary>
+            public bool SuspendUpdates { get => suspendUpdates; set => suspendUpdates = value; }
+            private volatile bool suspendUpdates;
+
             #region Properties
 
             /// <summary>Move agent positive along the X axis</summary>
@@ -567,6 +572,7 @@ namespace LibreMetaverse
             /// <param name="simulator">Simulator to send the update to</param>
             public void SendUpdate(bool reliable, Simulator simulator)
             {
+                if (SuspendUpdates) return;
                 // Since version 1.40.4 of the Linden simulator, sending this update
                 // causes corruption of the agent position in the simulator
                 if (simulator != null && !simulator.AgentMovementComplete)
