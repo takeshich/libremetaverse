@@ -284,8 +284,19 @@ namespace LibreMetaverse
         /// </summary>
         public ValueTask<RateLimitLease> AcquireAsync(Uri uri, CancellationToken cancellationToken = default)
         {
-            var category = _uriToCategory.TryGetValue(uri.AbsoluteUri, out var cat)
-                ? cat : CapsCategory.Default;
+            // AssetManager appends the asset ID to the registered endpoint.
+            // Preserve exact registrations, including capabilities whose query is significant.
+            if (!_uriToCategory.TryGetValue(uri.AbsoluteUri, out var category))
+            {
+                category = CapsCategory.Default;
+                if (uri.Query.Length != 0 &&
+                    _uriToCategory.TryGetValue(uri.GetLeftPart(UriPartial.Path), out var endpoint) &&
+                    endpoint == CapsCategory.AssetFetch)
+                {
+                    category = CapsCategory.AssetFetch;
+                }
+            }
+
             return _limiters[category].AcquireAsync(1, cancellationToken);
         }
 
