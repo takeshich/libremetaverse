@@ -1,11 +1,46 @@
 using System.Linq;
 using NUnit.Framework;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace LibreMetaverse.Tests
 {
     [TestFixture]
     public class AppearanceManagerTests
     {
+        [Test]
+        public async Task ServerRebakeCoalescesUntilPreviousWorkEnds()
+        {
+            using var client = new GridClient();
+            var manager = client.Appearance;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var type = typeof(AppearanceManager);
+            var active = type.GetField("AppearanceTask", flags);
+            var previous = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            active.SetValue(manager, previous.Task);
+            using var cancellation = new CancellationTokenSource();
+            type.GetField("AppearanceCts", flags).SetValue(manager, cancellation);
+            var schedule = type.GetMethod("ScheduleAppearance", flags);
+            Task Request() => (Task)schedule.Invoke(manager, new object[] { true, true });
+
+            var first = Request();
+            try
+            {
+                Assert.That(cancellation.IsCancellationRequested, Is.True);
+                Assert.That(first.IsCompleted, Is.False);
+                for (int i = 0; i < 6; i++)
+                    Assert.That(Request().IsCompleted, Is.True, "no extra continuation");
+            }
+            finally
+            {
+                type.GetMethod("Network_OnDisconnected", flags).Invoke(manager, new object[] { null, null });
+                previous.SetResult(true);
+            }
+            await first;
+            Assert.That(active.GetValue(manager), Is.SameAs(previous.Task), "no restart after disconnect");
+        }
+
         [Test]
         public void MakeAppearancePacket_UsesCompleteVisualParamWireSequence()
         {
