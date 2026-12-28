@@ -609,6 +609,7 @@ namespace LibreMetaverse
         /// Task tracking the async appearance workflow started by RequestSetAppearance
         /// </summary>
         private Task? AppearanceTask;
+        private Task? _serverRebakeAfter;
         /// <summary>
         /// Main appearance cancellation token source
         /// </summary>
@@ -775,6 +776,9 @@ namespace LibreMetaverse
         /// </summary>
         /// <param name="forceRebake">True to force rebaking, otherwise false</param>
         public Task RequestSetAppearance(bool forceRebake = false)
+            => ScheduleAppearance(forceRebake, serverRebake: false);
+
+        private Task ScheduleAppearance(bool forceRebake, bool serverRebake)
         {
             Task? previousTask = null;
             CancellationTokenSource? previousCts = null;
@@ -783,6 +787,13 @@ namespace LibreMetaverse
             {
                 previousTask = AppearanceTask;
                 previousCts = AppearanceCts;
+                if (serverRebake && previousTask != null)
+                {
+                    // One packet per missing texture, but each force request rebuilds ALL layers.
+                    // Coalesce only before the next full build starts. Still publish every event.
+                    if (ReferenceEquals(_serverRebakeAfter, previousTask)) return Task.CompletedTask;
+                    _serverRebakeAfter = previousTask;
+                }
             }
 
             if (previousTask != null && !previousTask.IsCompleted)
@@ -800,6 +811,8 @@ namespace LibreMetaverse
                     CancellationTokenSource? rebakeCts;
                     lock (_appearanceLock)
                     {
+                        if (serverRebake && (_disposed || !ReferenceEquals(_serverRebakeAfter, previousTask)))
+                            return Task.CompletedTask;
                         rebakeCts = RebakeScheduleCts;
                         RebakeScheduleTask = null!;
                         RebakeScheduleCts = null!;
@@ -810,7 +823,7 @@ namespace LibreMetaverse
                         try { rebakeCts.Dispose(); } catch (Exception ex) { Logger.Debug($"RebakeScheduleCts.Dispose failed: {ex}", Client); }
                     }
 
-                    return StartAppearanceImmediate(forceRebake);
+                    return StartAppearanceImmediate(forceRebake, serverRebake ? previousTask : null);
                 }, TaskScheduler.Default).Unwrap();
 
                 return chained;
@@ -834,17 +847,20 @@ namespace LibreMetaverse
                 try { pendingRebakeCts.Dispose(); } catch (Exception ex) { Logger.Debug($"RebakeScheduleCts.Dispose failed: {ex}", Client); }
             }
 
-            return StartAppearanceImmediate(forceRebake);
+            return StartAppearanceImmediate(forceRebake, serverRebake ? previousTask : null);
         }
 
         // Starts the appearance workflow immediately and returns the appearance Task
-        private Task StartAppearanceImmediate(bool forceRebake)
+        private Task StartAppearanceImmediate(bool forceRebake, Task? serverRebakeAfter = null)
         {
-            var cts = new CancellationTokenSource();
-            var ct = cts.Token;
-
             lock (_appearanceLock)
             {
+                // A region change or disconnect can also occur while cancelling the timer.
+                if (serverRebakeAfter != null && (_disposed || !ReferenceEquals(_serverRebakeAfter, serverRebakeAfter)))
+                    return Task.CompletedTask;
+                var cts = new CancellationTokenSource();
+                var ct = cts.Token;
+                _serverRebakeAfter = null;
                 AppearanceCts = cts;
                 AppearanceTask = Task.Run(() => RequestSetAppearanceAsync(forceRebake, ct), ct);
                 // Observe exceptions from the background appearance task to avoid unobserved exceptions
@@ -853,9 +869,8 @@ namespace LibreMetaverse
                     var ex = t.Exception; // Observe
                     Logger.Warn($"AppearanceTask faulted: {ex}", Client);
                 }, TaskContinuationOptions.OnlyOnFaulted);
+                return AppearanceTask;
             }
-
-            return AppearanceTask;
         }
 
         /// <summary>
@@ -3012,7 +3027,7 @@ namespace LibreMetaverse
         // allow the library to do the rebake
         if (Client.Settings.Agent.SendAppearance)
         {
-            RequestSetAppearance(true);
+            _ = ScheduleAppearance(forceRebake: true, serverRebake: !ServerBakingRegion());
         }
 
         OnRebakeAvatar(new RebakeAvatarTexturesEventArgs(rebake.TextureData.TextureID));
@@ -3058,6 +3073,7 @@ namespace LibreMetaverse
             RebakeScheduleTask = null;
             RebakeScheduleCts = null;
 
+            lock (_appearanceLock) { _serverRebakeAfter = null; }
             var ac = AppearanceCts;
             if (ac != null)
             {
@@ -3076,6 +3092,7 @@ namespace LibreMetaverse
         CancellationTokenSource? oldCts;
         lock (_appearanceLock)
         {
+            _serverRebakeAfter = null;
             oldCts = AppearanceCts;
             AppearanceCts = null;
             AppearanceTask = null;
